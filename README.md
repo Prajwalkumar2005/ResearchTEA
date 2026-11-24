@@ -91,9 +91,29 @@ flowchart TD
 - Label preprints, abstract-only summaries and AI-generated content.
 - Do not treat social-media popularity as scientific validation.
 📌 Project status
-Stage: Product definition and technical planning.
-This README describes the proposed product; it does not claim that the
-features are already implemented.
+Stage: Phase 1 Frontend Complete (Interactive Research Discovery MVP).
+- ✅ Creative, tea-themed responsive UI for Desktop, Tablet, and Mobile.
+- ✅ Multi-criteria filtering (Domains, Tea Blends, Reading levels, Bookmarks).
+- ✅ 5-way sorting (Trending, Newest, Citations, Reading time, Community rating).
+- ✅ Grid & List view layout switcher.
+- ✅ Multilingual AI paper summaries in English, हिन्दी (Hindi), and मराठी (Marathi).
+- ✅ Interactive flippable study flashcards with spaced repetition teaser.
+- ✅ "Ask This Paper" grounded Q&A interactive assistant.
+- ✅ Founding 50 early access reservation flow.
+- ✅ Gamification: Reading streaks (🔥) and Research XP (⚡).
+
+💻 Quick Start
+```bash
+# Install dependencies
+npm install
+
+# Start local development server
+npm run dev
+
+# Build production bundle
+npm run build
+```
+
 🌱 Vision
 Discover what's happening in technology. Understand why it matters.
 Learn consistently.
