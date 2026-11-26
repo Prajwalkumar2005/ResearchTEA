@@ -90,29 +90,106 @@ flowchart TD
 - Respect research licenses, publisher terms and API policies.
 - Label preprints, abstract-only summaries and AI-generated content.
 - Do not treat social-media popularity as scientific validation.
+🧠 AI / ML architecture (live)
+ResearchTea runs a real retrieval and ranking pipeline on Google Gemini. Nothing in the feed is hard-coded: every number shown in the app comes from the last pipeline run.
+
+```mermaid
+flowchart LR
+    A[arXiv API] --> M[Merge by arXiv id]
+    B[Hugging Face Daily Papers] --> M
+    M --> S[Shortlist: upvotes + freshness]
+    S --> C[Semantic Scholar citations]
+    S --> E[Gemini embeddings, 256-d]
+    E --> Z[Zero-shot domain classification]
+    Z --> J[LLM review: novelty, impact, clarity]
+    C --> R
+    J --> R[Weighted score + MMR diversification]
+    R --> F[(/api/feed, edge cached)]
+    F --> UI[Feed, semantic search, For you]
+    F --> RAG[RAG chat with citations]
+```
+
+| Capability | How it works | Code |
+| --- | --- | --- |
+| Multi-source ingestion | arXiv (cs.AI, cs.LG, cs.CL, cs.CV, cs.RO) and Hugging Face Daily Papers fetched in parallel, merged by arXiv id, enriched with Semantic Scholar citation counts | `api/_lib/sources.ts` |
+| Embeddings | Title and abstract embedded with `gemini-embedding-2` (256-d Matryoshka, L2-normalised), then int8-quantised so the whole index ships to the browser in about 30 KB | `api/_lib/gemini.ts`, `api/_lib/vector.ts` |
+| Zero-shot classification | Each paper is assigned the domain whose description is nearest in embedding space. No labelled data, no keyword rules | `api/_lib/pipeline.ts` |
+| LLM-as-judge ranking | Gemini reviews the top candidates with structured JSON output (novelty, impact, clarity, verdict, plain-English summary) | `api/_lib/pipeline.ts` |
+| Learning-to-rank blend | Final score = 40% AI review + 30% community + 15% freshness + 15% topic fit, re-ordered with maximal marginal relevance so near-duplicates do not fill the top | `api/_lib/pipeline.ts` |
+| RAG over the corpus ("Ask Tea") | Hybrid retrieval (BM25 + dense), fused with reciprocal rank fusion, then a streamed answer with inline citations that open the cited paper | `api/chat.ts` |
+| RAG over one paper ("Ask AI") | The paper's full text is fetched from arXiv HTML, split into section-aware chunks, narrowed with BM25, re-ranked with embeddings, and answered with section citations | `api/_lib/fulltext.ts`, `api/chat.ts` |
+| Semantic search | The query is embedded once on the server; cosine similarity runs in the browser against the shipped vectors | `api/embed.ts`, `src/App.tsx` |
+| Recommendations ("For you") | Content-based: the centroid of the papers you read and saved, matched against unread papers | `src/App.tsx`, `src/lib/vector.ts` |
+| Multilingual study notes | One structured-output call writes Hindi and Marathi summaries, takeaways and flashcards from the abstract | `api/explain.ts` |
+
+Engineering notes
+- The Gemini key is server-side only (`GEMINI_API_KEY`). The browser never sees it.
+- `/api/feed` is cached at the edge for 30 minutes, so the pipeline runs at most twice an hour however many people visit. That keeps the project inside the free Gemini tier.
+- Every stage degrades on its own. Without a key or quota the feed still ranks on community and freshness, search falls back to keywords, and paper Q&A falls back to extractive answers. The UI says which mode it is in.
+- Prompts treat retrieved text as data, forbid invented results, and require citations.
+- Per-IP rate limits and request size limits protect the quota.
+
 📌 Project status
-Stage: Phase 1 Frontend Complete (Interactive Research Discovery MVP).
-- ✅ Creative, tea-themed responsive UI for Desktop, Tablet, and Mobile.
-- ✅ Multi-criteria filtering (Domains, Tea Blends, Reading levels, Bookmarks).
-- ✅ 5-way sorting (Trending, Newest, Citations, Reading time, Community rating).
-- ✅ Grid & List view layout switcher.
-- ✅ Multilingual AI paper summaries in English, हिन्दी (Hindi), and मराठी (Marathi).
-- ✅ Interactive flippable study flashcards with spaced repetition teaser.
-- ✅ "Ask This Paper" grounded Q&A interactive assistant.
-- ✅ Founding 50 early access reservation flow.
-- ✅ Gamification: Reading streaks (🔥) and Research XP (⚡).
+Stage: Phase 2, AI pipeline live. Serverless API on Vercel Functions with Google Gemini; reading progress is still saved in the browser (no accounts yet).
+
+**Discovery**
+- ✅ Tea-themed responsive UI for desktop, tablet and mobile, with light, dark and system themes
+- ✅ Search across titles, authors, labs and tags; filters for domain (with live counts), tea blend, year and saved
+- ✅ Five sort orders, grid and list layouts, and a Tech Tea news ticker
+- ✅ Command palette (Ctrl/⌘ K) for papers and actions
+- ✅ Shareable deep links: `?paper=<id>` opens a paper directly
+
+**Reading and learning**
+- ✅ Summaries in English, हिन्दी and मराठी, with read-aloud (Web Speech API)
+- ✅ Key takeaways, original abstract, "Up next" related papers
+- ✅ Flashcards with spaced repetition (Again / Good / Easy) and a daily review session
+- ✅ "Ask AI": retrieval-augmented answers from the paper's full text, streamed, with section citations
+- ✅ "Ask Tea" assistant: answers across this week's papers with citations
+- ✅ AI-ranked feed, semantic search and a "For you" recommender
+- ✅ One-click citations in APA, MLA and BibTeX
+
+**Progress**
+- ✅ XP that can't be farmed, levels, daily goal, streaks, eight badges and reading history
+- ✅ Founding 50 reservation flow
+
+⌨️ Keyboard shortcuts
+| Key | Action |
+| --- | --- |
+| Ctrl/⌘ K | Command palette |
+| / | Focus feed search |
+| Space | Flip flashcard |
+| 1 / 2 / 3 | Rate card Again / Good / Easy |
+| ← / → | Previous / next card |
+| Esc | Close any dialog |
+
+🧱 Current frontend stack
+React 19 · TypeScript 7 · Vite 8 · Tailwind CSS 4 · lucide-react · Vercel Functions · Google Gemini API (no SDK, plain REST). Uses native platform features: `<dialog>`, the Popover API, `@starting-style` transitions, View Transitions and `useSyncExternalStore` for theme.
+
+```
+src/
+  components/   UI (Navbar, HeroSection, FilterBar, PaperCard, PaperDetailModal, CommandPalette, ProgressDrawer, ReviewSession …)
+  components/ui Dialog and Popover primitives
+  state/        store.tsx (persisted app state), toast.tsx
+  lib/          srs, progress (XP/levels/badges), citation, ask, share, date, meta
+  hooks/        useTheme, useHotkeys, useSpeech
+  data/         hand-written classics
+api/            Vercel Functions: feed (ranking pipeline), chat (RAG), embed (search), explain (notes)
+api/_lib/       Gemini client, sources, pipeline, vector maths (cosine, BM25, RRF, MMR), full-text chunker
+```
 
 💻 Quick Start
 ```bash
-# Install dependencies
-npm install
-
-# Start local development server
-npm run dev
-
-# Build production bundle
-npm run build
+npm install        # Node 20.19+ required
+cp .env.example .env.local   # then add your GEMINI_API_KEY (free: https://aistudio.google.com/apikey)
+npm run dev        # app + API on one local server
+npm run typecheck  # TypeScript check
+npm run build      # production bundle in dist/
 ```
+
+🚀 Deploying to Vercel
+1. Import the repository in Vercel. The Vite preset is detected automatically.
+2. In Project > Settings > Environment Variables add `GEMINI_API_KEY` for Production and Preview.
+3. Deploy. The functions in `api/` and the 60 second limit in `vercel.json` are picked up as they are.
 
 🌱 Vision
 Discover what's happening in technology. Understand why it matters.
