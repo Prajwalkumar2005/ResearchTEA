@@ -30,6 +30,8 @@ export class AIError extends Error {
 async function call(path: string, body: unknown, signal?: AbortSignal): Promise<Response> {
   const key = apiKey();
   if (!key) throw new AIError(503, 'GEMINI_API_KEY is not set');
+  // A key with characters that cannot go in an HTTP header was pasted wrongly. Say so, without revealing it.
+  if (!/^[\x21-\x7E]+$/.test(key)) throw new AIError(503, `GEMINI_API_KEY is malformed: ${key.length} characters, some not valid in a key`);
   const route = path.split('?')[0];
   let res: Response;
   try {
@@ -42,7 +44,8 @@ async function call(path: string, body: unknown, signal?: AbortSignal): Promise<
   } catch (e) {
     // Logged for the function logs. The key itself is never written.
     console.error(`[gemini] ${route} request failed: ${e instanceof Error ? `${e.name}: ${e.message}` : 'unknown error'}`);
-    throw new AIError(502, 'Could not reach Gemini');
+    const code = (e as { cause?: { code?: string } })?.cause?.code;
+    throw new AIError(502, `Could not reach Gemini (${e instanceof Error ? e.name : 'error'}${code ? `, ${code}` : ''}; key is ${key.length} characters)`);
   }
   if (!res.ok) {
     const detail = await res.text().catch(() => '');
