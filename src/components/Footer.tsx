@@ -42,7 +42,8 @@ export function Footer() {
         </div>
       </div>
       <div className="border-t border-line">
-        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-x-6 gap-y-2 px-5 py-5 text-xs text-faint sm:px-8">
+        {/* Left-aligned so the floating assistant button never covers the credit. */}
+        <div className="mx-auto flex max-w-7xl flex-wrap items-center gap-x-6 gap-y-2 px-5 py-5 text-xs text-faint sm:px-8">
           <p>© {new Date().getFullYear()} ResearchTea</p>
           <p className="flex items-center gap-1.5">
             Made with <Heart className="size-3.5 fill-flame text-flame" aria-label="love" /> by{' '}
