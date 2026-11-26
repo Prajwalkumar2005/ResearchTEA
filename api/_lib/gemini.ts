@@ -14,7 +14,10 @@ export const chatModels = () => list(process.env.GEMINI_CHAT_MODELS, ['gemini-3.
 export const embedModel = () => process.env.GEMINI_EMBED_MODEL?.trim() || 'gemini-embedding-2';
 export const EMBED_DIM = 256;
 
-export const hasKey = () => !!process.env.GEMINI_API_KEY;
+/** The key as pasted into the host's settings, minus stray whitespace, line breaks or quotes. */
+const apiKey = () => (process.env.GEMINI_API_KEY ?? '').replace(/[\s"']/g, '');
+
+export const hasKey = () => !!apiKey();
 
 export class AIError extends Error {
   status: number;
@@ -25,17 +28,26 @@ export class AIError extends Error {
 }
 
 async function call(path: string, body: unknown, signal?: AbortSignal): Promise<Response> {
-  const key = process.env.GEMINI_API_KEY;
+  const key = apiKey();
   if (!key) throw new AIError(503, 'GEMINI_API_KEY is not set');
-  const res = await fetch(`${BASE}/${path}`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json', 'x-goog-api-key': key },
-    body: JSON.stringify(body),
-    signal,
-  });
+  const route = path.split('?')[0];
+  let res: Response;
+  try {
+    res = await fetch(`${BASE}/${path}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-goog-api-key': key },
+      body: JSON.stringify(body),
+      signal,
+    });
+  } catch (e) {
+    // Logged for the function logs. The key itself is never written.
+    console.error(`[gemini] ${route} request failed: ${e instanceof Error ? `${e.name}: ${e.message}` : 'unknown error'}`);
+    throw new AIError(502, 'Could not reach Gemini');
+  }
   if (!res.ok) {
     const detail = await res.text().catch(() => '');
     const message = /"message":\s*"([^"]+)"/.exec(detail)?.[1] ?? `Gemini responded ${res.status}`;
+    console.error(`[gemini] ${route} responded ${res.status}: ${message}`);
     throw new AIError(res.status, message);
   }
   return res;
