@@ -1,15 +1,20 @@
 import { memo } from 'react';
-import { Check, Share2 } from 'lucide-react';
-import { formatDate } from '../lib/date';
+import { Check } from 'lucide-react';
 import { summaryIn } from '../lib/meta';
-import { PaperStat, PaperTags, SaveButton, authorLine, type PaperItemProps } from './PaperCard';
+import { DomainChip } from './DomainChip';
+import { AIScore, SaveButton, cardMeta, labLine, type PaperItemProps } from './PaperCard';
 
-export const PaperListItem = memo(function PaperListItem({ paper, language, isBookmarked, isRead, onToggleBookmark, onOpen, onShare }: PaperItemProps) {
+export const PaperListItem = memo(function PaperListItem({ paper, language, isBookmarked, isRead, onToggleBookmark, onOpen }: PaperItemProps) {
+  const summary = summaryIn(paper, language);
+
   return (
-    <article className="group relative grid gap-4 py-6 sm:grid-cols-[1fr_auto] sm:gap-8">
-      <div className="min-w-0">
-        <PaperTags paper={paper} />
-        <h3 className="mt-2 font-serif text-xl leading-snug font-medium text-balance transition-colors group-hover:text-accent-text">
+    <article className="group relative flex gap-6 py-6">
+      <div className="min-w-0 flex-1">
+        <p className="flex items-center gap-2">
+          <DomainChip domain={paper.domain} />
+          {paper.ai && <AIScore ai={paper.ai} />}
+        </p>
+        <h3 className="mt-3 font-serif text-xl leading-snug font-medium text-balance transition-colors group-hover:text-accent-text">
           <button
             onClick={() => onOpen(paper)}
             className="text-left after:absolute after:inset-0 after:content-[''] focus-visible:outline-none focus-visible:after:outline-2 focus-visible:after:outline-accent"
@@ -17,31 +22,24 @@ export const PaperListItem = memo(function PaperListItem({ paper, language, isBo
             {paper.title}
           </button>
         </h3>
-        <p className="mt-1.5 line-clamp-1 text-sm text-muted">
-          {authorLine(paper.authors)}, {paper.primaryAffiliation}
+        <p lang={summary.lang} className="mt-2 line-clamp-2 max-w-3xl text-[15px] leading-relaxed text-muted">
+          {summary.text}
         </p>
-        <p lang={summaryIn(paper, language).lang} className="mt-3 line-clamp-2 max-w-3xl text-[15px] leading-relaxed text-ink/85">
-          {summaryIn(paper, language).text}
-        </p>
-      </div>
-
-      <div className="flex items-center justify-between gap-4 text-[13px] text-muted sm:flex-col sm:items-end sm:justify-between">
-        <span className="flex gap-4 tabular-nums sm:flex-col sm:items-end sm:gap-1">
-          <span>{formatDate(paper.date)}</span>
+        <p className="mt-3 flex flex-wrap items-center gap-x-2 text-[13px] text-faint tabular-nums">
+          <span className="max-w-[16rem] truncate">{labLine(paper)}</span>
+          <span aria-hidden>·</span>
           <span>{paper.readingTimeMinutes} min read</span>
-          <PaperStat paper={paper} />
-        </span>
-        <span className="relative z-10 -mr-2 flex items-center">
+          <span aria-hidden>·</span>
+          <span>{cardMeta(paper)}</span>
           {isRead && (
-            <span className="mr-1 flex items-center gap-1 text-accent-text">
+            <span className="ml-1 flex items-center gap-1 text-accent-text">
               <Check className="size-3.5" /> Read
             </span>
           )}
-          <button onClick={() => onShare(paper)} className="icon-btn" aria-label={`Share ${paper.title}`} title="Copy link">
-            <Share2 className="size-4" />
-          </button>
-          <SaveButton paper={paper} isBookmarked={isBookmarked} onToggle={onToggleBookmark} />
-        </span>
+        </p>
+      </div>
+      <div className="relative z-10 -mr-2 shrink-0">
+        <SaveButton paper={paper} isBookmarked={isBookmarked} onToggle={onToggleBookmark} />
       </div>
     </article>
   );

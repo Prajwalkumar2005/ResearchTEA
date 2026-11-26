@@ -44,6 +44,7 @@ function PaperDetail({ paper, open, onClose, onOpenPaper }: { paper: ResearchPap
   const [tab, setTab] = useState<Tab>('summary');
   // Set to a URL when the reader asks to open the original source; they confirm before leaving.
   const [leaving, setLeaving] = useState<string | null>(null);
+  const [allAuthors, setAllAuthors] = useState(false);
   const bookmarked = store.isBookmarked(paper.id);
 
   const tabs: { id: Tab; label: string }[] = [
@@ -75,7 +76,15 @@ function PaperDetail({ paper, open, onClose, onOpenPaper }: { paper: ResearchPap
               {paper.title}
             </h2>
             <p className="mt-3 text-sm text-muted">
-              {paper.authors.join(', ')}
+              {allAuthors || paper.authors.length <= 4 ? paper.authors.join(', ') : paper.authors.slice(0, 3).join(', ')}
+              {!allAuthors && paper.authors.length > 4 && (
+                <>
+                  {' '}
+                  <button onClick={() => setAllAuthors(true)} className="text-ink underline-offset-4 hover:underline">
+                    +{paper.authors.length - 3} more
+                  </button>
+                </>
+              )}
               <span className="block text-ink/80">{paper.primaryAffiliation}</span>
             </p>
           </div>

@@ -209,6 +209,22 @@
   scrollbar-color: var(--line-strong) transparent;
 }
 
+/* ---------- Research-area colours: one hue per area, tuned for light and dark ---------- */
+.domain-chip {
+  color: oklch(0.45 0.11 var(--hue));
+  background-color: oklch(0.94 0.035 var(--hue));
+}
+.dark .domain-chip {
+  color: oklch(0.84 0.08 var(--hue));
+  background-color: oklch(0.3 0.04 var(--hue));
+}
+.domain-ink {
+  color: oklch(0.52 0.12 var(--hue));
+}
+.dark .domain-ink {
+  color: oklch(0.8 0.09 var(--hue));
+}
+
 /* ---------- Native <dialog> with entry/exit transitions ---------- */
 dialog.rt-dialog {
   opacity: 0;

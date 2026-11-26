@@ -58,7 +58,7 @@ export function Sidebar({ onReview, onOpenProgress }: SidebarProps) {
         <h2 id="news-heading" className="font-serif text-xl font-medium">
           Tech Tea
         </h2>
-        <p className="mt-1 text-sm text-muted">The most discussed AI stories on Hacker News in the last two days.</p>
+        <p className="mt-1 text-sm text-muted">Top AI stories on Hacker News</p>
         {newsStatus === 'loading' && news.length === 0 ? (
           <ul className="mt-4 space-y-4" aria-label="Loading news">
             {[0, 1, 2, 3].map((i) => (
@@ -72,17 +72,15 @@ export function Sidebar({ onReview, onOpenProgress }: SidebarProps) {
           <p className="mt-4 text-sm text-muted">Couldn't load the news right now. It will try again shortly.</p>
         ) : (
           <ul className="mt-4 divide-y divide-line border-y border-line">
-            {news.map((item) => (
+            {news.slice(0, 5).map((item) => (
               <li key={item.id} className="py-3.5">
                 <a href={item.url} target="_blank" rel="noreferrer" className="group flex items-start gap-3">
                   <span className="flex-1 text-[15px] leading-snug group-hover:underline group-hover:decoration-line-strong group-hover:underline-offset-4">{item.title}</span>
                   <ArrowUpRight className="mt-0.5 size-4 shrink-0 text-faint transition group-hover:text-ink" />
                 </a>
-                <p className="mt-1.5 flex flex-wrap gap-x-3 text-xs text-faint">
+                <p className="mt-1.5 flex flex-wrap gap-x-2 text-xs text-faint">
                   <span>{item.site}</span>
-                  <a href={item.discussion} target="_blank" rel="noreferrer" className="hover:text-ink">
-                    {item.points} points, {item.comments} comments
-                  </a>
+                  <span aria-hidden>·</span>
                   <span>{timeAgo(item.at)}</span>
                 </p>
               </li>

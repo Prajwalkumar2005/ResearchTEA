@@ -39,11 +39,14 @@ type Panel = null | 'palette' | 'progress' | 'review' | 'founding' | 'assistant'
 const HEADINGS = { trending: 'Today’s top picks', foryou: 'For you', latest: 'Newest papers', classics: 'Classics' } as const;
 
 const SUBHEADS = {
-  trending: 'New research, ranked by an AI pipeline on novelty, impact, community interest and freshness.',
-  foryou: 'Unread papers closest to what you have read and saved, matched by meaning.',
-  latest: 'The same papers, most recent first.',
-  classics: 'The papers behind today’s AI, explained in three languages.',
+  trending: 'Ranked by AI for novelty, impact and buzz.',
+  foryou: 'Picked to match what you read and save.',
+  latest: 'Fresh from arXiv, newest first.',
+  classics: 'Landmark papers, in three languages.',
 } as const;
+
+/** Papers shown before "Show more", so the page stays short and scannable. */
+const PAGE = 12;
 
 export default function App() {
   const { state, recordRead, toggleBookmark, setViewMode } = useStore();
@@ -195,35 +198,47 @@ export default function App() {
   }, [searched]);
 
   const visible = filter.domain === 'All' ? searched : searched.filter((p) => p.domain === filter.domain);
+
+  // Paging restarts whenever the feed, area or search changes.
+  const pageKey = `${filter.feed}|${filter.domain}|${filter.bookmarkedOnly}|${searchText}`;
+  const [page, setPage] = useState({ key: pageKey, n: PAGE });
+  if (page.key !== pageKey) setPage({ key: pageKey, n: PAGE });
+  const limit = page.key === pageKey ? page.n : PAGE;
+  const shown = visible.slice(0, limit);
+  const remaining = visible.length - shown.length;
+
   const isStale = deferredQuery !== filter.searchQuery;
   const isLiveFeed = !filter.bookmarkedOnly && filter.feed !== 'classics';
   const loadingLive = isLiveFeed && status === 'loading' && live.length === 0;
   const failedLive = isLiveFeed && status === 'error' && live.length === 0;
 
+  const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
   const statusLine = filter.bookmarkedOnly ? (
-    `${visible.length} saved paper${visible.length === 1 ? '' : 's'}`
+    plural(visible.length, 'saved paper')
   ) : searchText && isLiveFeed ? (
-    <span className="inline-flex flex-wrap items-center gap-x-1.5">
-      {visible.length} result{visible.length === 1 ? '' : 's'}
-      {semantic ? (
-        <>
-          , matched by meaning <Sparkles className="size-3.5 text-accent-text" aria-hidden />
-        </>
-      ) : (
-        ', matched by keyword'
+    <>
+      {plural(visible.length, 'result')}
+      {semantic && (
+        <span className="inline-flex items-center gap-1 text-accent-text">
+          <Sparkles className="size-3.5" aria-hidden /> matched by meaning
+        </span>
       )}
-    </span>
+    </>
   ) : isLiveFeed ? (
     <>
-      {visible.length} papers
-      {filter.feed === 'foryou' ? ', closest to your reading first' : filter.feed === 'latest' ? ', newest first' : pipeline ? ', ranked by the AI pipeline' : ', ranked by community upvotes'}.
-      {updatedAt && <> Updated {timeAgo(new Date(updatedAt).toISOString())}.</>}{' '}
-      <button onClick={refresh} className="inline-flex items-center gap-1 text-ink underline-offset-4 hover:underline">
-        <RefreshCw className="size-3.5" /> Refresh
+      <span>{plural(visible.length, 'paper')}</span>
+      {updatedAt && (
+        <>
+          <span aria-hidden>·</span>
+          <span>updated {timeAgo(new Date(updatedAt).toISOString())}</span>
+        </>
+      )}
+      <button onClick={refresh} className="inline-flex items-center gap-1 text-muted hover:text-ink" aria-label="Refresh papers">
+        <RefreshCw className="size-3.5" />
       </button>
     </>
   ) : (
-    `${visible.length} foundational papers, each with summaries in English, Hindi and Marathi.`
+    plural(visible.length, 'paper')
   );
 
   const openAssistant = useCallback(() => setPanel('assistant'), []);
@@ -272,14 +287,12 @@ export default function App() {
 
       <PipelinePanel />
 
-      <main id="feed" ref={feedRef} className="mx-auto grid w-full max-w-7xl flex-1 scroll-mt-16 gap-12 px-5 pt-16 sm:px-8 lg:grid-cols-12 lg:gap-14">
+      <main id="feed" ref={feedRef} className="mx-auto grid w-full max-w-7xl flex-1 scroll-mt-16 gap-14 px-5 pt-12 sm:px-8 sm:pt-16 lg:grid-cols-12">
         <div className="min-w-0 lg:col-span-8">
-          <h2 className="font-serif text-4xl font-medium">{filter.bookmarkedOnly ? 'Saved papers' : HEADINGS[filter.feed]}</h2>
-          <p className="mt-2 max-w-xl text-muted">
-            {filter.bookmarkedOnly ? 'Papers you saved to read later. Their flashcards join your review deck.' : SUBHEADS[filter.feed]}
-          </p>
+          <h2 className="font-serif text-3xl font-medium sm:text-4xl">{filter.bookmarkedOnly ? 'Saved papers' : HEADINGS[filter.feed]}</h2>
+          <p className="mt-2 text-muted">{filter.bookmarkedOnly ? 'Your reading list. Their flashcards join your reviews.' : SUBHEADS[filter.feed]}</p>
 
-          <div className="mt-8">
+          <div className="mt-7">
             <FilterBar
               filter={filter}
               onChange={patchFilter}
@@ -323,19 +336,31 @@ export default function App() {
                 </div>
               </div>
             ) : visible.length > 0 ? (
-              state.viewMode === 'grid' ? (
-                <div className="grid gap-4 md:grid-cols-2">
-                  {visible.map((p) => (
-                    <PaperCard key={p.id} {...itemProps(p)} />
-                  ))}
-                </div>
-              ) : (
-                <div className="divide-y divide-line border-b border-line">
-                  {visible.map((p) => (
-                    <PaperListItem key={p.id} {...itemProps(p)} />
-                  ))}
-                </div>
-              )
+              <>
+                {state.viewMode === 'grid' ? (
+                  <div className="grid gap-5 md:grid-cols-2">
+                    {shown.map((p) => (
+                      <PaperCard key={p.id} {...itemProps(p)} />
+                    ))}
+                  </div>
+                ) : (
+                  <div className="divide-y divide-line border-y border-line">
+                    {shown.map((p) => (
+                      <PaperListItem key={p.id} {...itemProps(p)} />
+                    ))}
+                  </div>
+                )}
+                {remaining > 0 && (
+                  <div className="mt-8 flex flex-col items-center gap-2">
+                    <button onClick={() => setPage({ key: pageKey, n: limit + PAGE })} className="btn btn-secondary h-11 w-full px-6 sm:w-auto">
+                      Show more papers
+                    </button>
+                    <p className="text-[13px] text-faint">
+                      Showing {shown.length} of {visible.length}
+                    </p>
+                  </div>
+                )}
+              </>
             ) : filter.feed === 'foryou' && !filter.bookmarkedOnly && !searchText && filter.domain === 'All' ? (
               <div className="rounded-xl border border-dashed border-line-strong px-6 py-16 text-center">
                 <h3 className="font-serif text-xl font-medium">{taste ? 'You’re all caught up' : 'This feed learns from what you read'}</h3>

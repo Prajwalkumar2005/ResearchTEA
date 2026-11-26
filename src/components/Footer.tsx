@@ -18,9 +18,8 @@ export function Footer() {
           <Logo />
           <p className="mt-4 max-w-sm text-sm leading-relaxed text-muted">Stay curious. Stay relevant. One platform for every important discovery.</p>
         </div>
-        <div className="space-y-2 text-sm leading-relaxed text-muted md:col-span-4">
-          <p>Papers come from arXiv and Hugging Face Daily Papers, citation counts from Semantic Scholar, and Tech Tea from Hacker News. Every paper links to its original.</p>
-          <p>Ranking, summaries and answers are produced by Google Gemini and labelled as AI. Preprints are marked as not yet peer reviewed.</p>
+        <div className="text-sm leading-relaxed text-muted md:col-span-4">
+          <p>Papers from arXiv and Hugging Face. Ranking and summaries by Google Gemini, always linked to the original.</p>
         </div>
         <div className="text-sm md:col-span-3 md:text-right">
           <p className="text-muted">Designed and developed by</p>
