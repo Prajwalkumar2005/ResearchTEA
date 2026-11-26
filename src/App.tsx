@@ -1,327 +1,404 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
+import { RefreshCw, Sparkles } from 'lucide-react';
 import { Navbar } from './components/Navbar';
 import { HeroSection } from './components/HeroSection';
-import { TechTeaTicker } from './components/TechTeaTicker';
+import { Sidebar } from './components/Sidebar';
 import { FilterBar } from './components/FilterBar';
 import { PaperCard } from './components/PaperCard';
 import { PaperListItem } from './components/PaperListItem';
 import { PaperDetailModal } from './components/PaperDetailModal';
 import { FoundingModal } from './components/FoundingModal';
-import { MobileNav } from './components/MobileNav';
+import { CommandPalette } from './components/CommandPalette';
+import { ProgressDrawer } from './components/ProgressDrawer';
+import { ReviewSession } from './components/ReviewSession';
+import { MobileNav, type MobileTab } from './components/MobileNav';
 import { Footer } from './components/Footer';
-import { MOCK_PAPERS } from './data/mockPapers';
-import { FilterState, ResearchPaper, SupportedLanguage } from './types';
-import { Coffee, SearchX, RotateCcw, Flame, Zap, Award, Sparkles } from 'lucide-react';
+import { PipelinePanel } from './components/PipelinePanel';
+import { Assistant, AssistantLauncher } from './components/Assistant';
+import { useStore } from './state/store';
+import { usePapers } from './state/papers';
+import { useToast } from './state/toast';
+import { useTheme } from './hooks/useTheme';
+import { useHotkeys } from './hooks/useHotkeys';
+import { sharePaper } from './lib/share';
+import { fetchQueryVec } from './lib/api';
+import { centroid, cosine, decodeVec, stats } from './lib/vector';
+import { DOMAINS } from './lib/meta';
+import { timeAgo } from './lib/date';
+import type { FilterState, ResearchPaper } from './types';
 
 const INITIAL_FILTER: FilterState = {
+  feed: 'trending',
   searchQuery: '',
   domain: 'All',
-  teaBlend: 'All',
-  language: 'all',
-  sortBy: 'trending',
-  timeRange: 'all',
   bookmarkedOnly: false,
-  viewMode: 'grid',
 };
 
-export const App: React.FC = () => {
-  const [papers] = useState<ResearchPaper[]>(MOCK_PAPERS);
+type Panel = null | 'palette' | 'progress' | 'review' | 'founding' | 'assistant';
+
+const HEADINGS = { trending: 'Today’s top picks', foryou: 'For you', latest: 'Newest papers', classics: 'Classics' } as const;
+
+const SUBHEADS = {
+  trending: 'New research, ranked by an AI pipeline on novelty, impact, community interest and freshness.',
+  foryou: 'Unread papers closest to what you have read and saved, matched by meaning.',
+  latest: 'The same papers, most recent first.',
+  classics: 'The papers behind today’s AI, explained in three languages.',
+} as const;
+
+export default function App() {
+  const { state, recordRead, toggleBookmark, setViewMode } = useStore();
+  const { live, curated, getPaper, status, updatedAt, refresh, pipeline } = usePapers();
+  const toast = useToast();
+  const isDark = useTheme(state.theme);
+
   const [filter, setFilter] = useState<FilterState>(INITIAL_FILTER);
-  const [bookmarkedIds, setBookmarkedIds] = useState<string[]>(['paper-1', 'paper-2']);
-  const [preferredLanguage, setPreferredLanguage] = useState<SupportedLanguage>('en');
-  const [isDarkMode, setIsDarkMode] = useState<boolean>(() => {
-    if (typeof window !== 'undefined') {
-      return window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
-    }
-    return false;
-  });
-  const [selectedPaper, setSelectedPaper] = useState<ResearchPaper | null>(null);
-  const [isFoundingOpen, setIsFoundingOpen] = useState(false);
-  const [mobileTab, setMobileTab] = useState<'explore' | 'bookmarks' | 'techtea' | 'progress'>('explore');
-  const [streakDays, setStreakDays] = useState(3);
-  const [xpPoints, setXpPoints] = useState(180);
-  const [toastMessage, setToastMessage] = useState<string | null>(null);
+  // Kept as an id so the open paper picks up AI notes the moment they arrive.
+  const [selectedId, setSelected] = useState<string | null>(null);
+  const selected = selectedId ? (getPaper(selectedId) ?? null) : null;
+  const [panel, setPanel] = useState<Panel>(null);
+  const searchRef = useRef<HTMLInputElement>(null);
+  const feedRef = useRef<HTMLElement>(null);
 
-  // Sync dark mode class on <html>
+  // A shared link (?paper=id) opens once that paper is available, live ones after the feed loads.
+  const deepLinkId = useRef(new URLSearchParams(window.location.search).get('paper'));
   useEffect(() => {
-    if (isDarkMode) {
-      document.documentElement.classList.add('dark');
-    } else {
-      document.documentElement.classList.remove('dark');
+    const id = deepLinkId.current;
+    if (!id) return;
+    const p = getPaper(id);
+    if (p) {
+      deepLinkId.current = null;
+      setSelected(p.id);
+      recordRead(p.id);
     }
-  }, [isDarkMode]);
+  }, [getPaper, recordRead]);
 
-  // Show a toast helper
-  const showToast = (msg: string) => {
-    setToastMessage(msg);
-    setTimeout(() => setToastMessage(null), 3000);
+  const patchFilter = useCallback((patch: Partial<FilterState>) => setFilter((f) => ({ ...f, ...patch })), []);
+
+  const setUrlPaper = (id: string | null) => {
+    const url = new URL(window.location.href);
+    if (id) url.searchParams.set('paper', id);
+    else url.searchParams.delete('paper');
+    history.replaceState(null, '', url);
   };
 
-  // Toggle bookmark handler with reward
-  const handleToggleBookmark = (id: string) => {
-    setBookmarkedIds((prev) => {
-      const exists = prev.includes(id);
-      if (exists) {
-        showToast('Removed from Saved Teas');
-        return prev.filter((item) => item !== id);
-      } else {
-        setXpPoints((x) => x + 15);
-        showToast('☕ Saved to reading list! (+15 XP)');
-        return [...prev, id];
-      }
-    });
-  };
+  const openPaper = useCallback(
+    (p: ResearchPaper) => {
+      setPanel(null);
+      setSelected(p.id);
+      setUrlPaper(p.id);
+      recordRead(p.id);
+    },
+    [recordRead],
+  );
 
-  // Mobile tab sync
-  const handleMobileTabChange = (tab: 'explore' | 'bookmarks' | 'techtea' | 'progress') => {
-    setMobileTab(tab);
-    if (tab === 'bookmarks') {
-      setFilter((prev) => ({ ...prev, bookmarkedOnly: true }));
-      window.scrollTo({ top: 350, behavior: 'smooth' });
-    } else if (tab === 'explore') {
-      setFilter((prev) => ({ ...prev, bookmarkedOnly: false }));
-      window.scrollTo({ top: 0, behavior: 'smooth' });
-    } else if (tab === 'progress') {
-      setIsFoundingOpen(true);
-    } else if (tab === 'techtea') {
-      window.scrollTo({ top: 70, behavior: 'smooth' });
+  const closePaper = useCallback(() => {
+    setSelected(null);
+    setUrlPaper(null);
+  }, []);
+
+  const onShare = useCallback(
+    async (p: ResearchPaper) => {
+      const r = await sharePaper(p);
+      if (r === 'copied') toast('Link copied');
+      if (r === 'failed') toast('Could not copy the link');
+    },
+    [toast],
+  );
+
+  const scrollToFeed = () => feedRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+
+  useHotkeys({
+    'mod+k': () => setPanel((p) => (p === 'palette' ? null : 'palette')),
+    '/': () => {
+      searchRef.current?.focus();
+      searchRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    },
+  });
+
+  // The pipeline returns papers already ranked. Without it, fall back to upvotes.
+  const trending = useMemo(() => (pipeline ? live : live.toSorted((a, b) => (b.upvotes ?? 0) - (a.upvotes ?? 0))), [live, pipeline]);
+
+  // Today's paper: the top-ranked live paper; a classic only when the feed is unavailable.
+  const featured = trending[0] ?? curated.find((p) => p.isFeatured) ?? curated[0];
+
+  const deferredQuery = useDeferredValue(filter.searchQuery);
+  const readIds = useMemo(() => new Set(state.history.map((h) => h.paperId)), [state.history]);
+
+  // Recommender: the reader's taste is the centroid of the papers they read or saved.
+  const taste = useMemo(() => {
+    const ids = new Set([...state.bookmarks, ...state.history.map((h) => h.paperId)]);
+    const vectors = [...ids].map((id) => getPaper(id)?.vec).filter((v): v is string => !!v);
+    return centroid(vectors.map(decodeVec));
+  }, [state.bookmarks, state.history, getPaper]);
+
+  const forYou = useMemo(() => {
+    if (!taste) return [];
+    return live
+      .filter((p) => p.vec && !readIds.has(p.id))
+      .map((p) => ({ p, score: cosine(taste, decodeVec(p.vec!)) }))
+      .sort((a, b) => b.score - a.score)
+      .map((x) => x.p);
+  }, [taste, live, readIds]);
+
+  const source = useMemo(() => {
+    if (filter.bookmarkedOnly) return state.bookmarks.map((id) => getPaper(id)).filter((p): p is ResearchPaper => !!p);
+    if (filter.feed === 'trending') return trending;
+    if (filter.feed === 'foryou') return forYou;
+    if (filter.feed === 'latest') return live.toSorted((a, b) => +new Date(b.date) - +new Date(a.date));
+    return curated.toSorted((a, b) => b.brewCount - a.brewCount);
+  }, [filter.bookmarkedOnly, filter.feed, state.bookmarks, getPaper, trending, forYou, live, curated]);
+
+  // Semantic search: after a pause in typing, embed the query once and compare it
+  // in the browser with the paper vectors. Keyword matches show immediately.
+  const [queryVec, setQueryVec] = useState<{ q: string; vec: Int8Array } | null>(null);
+  const searchText = deferredQuery.trim();
+  const canEmbed = !!pipeline?.models.embed;
+  useEffect(() => {
+    if (!canEmbed || searchText.length < 3) return;
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => {
+      fetchQueryVec(searchText, ctrl.signal)
+        .then((vec) => setQueryVec({ q: searchText, vec: decodeVec(vec) }))
+        .catch(() => {}); // keyword results stay on screen
+    }, 450);
+    return () => {
+      clearTimeout(timer);
+      ctrl.abort();
+    };
+  }, [searchText, canEmbed]);
+  const semantic = queryVec?.q === searchText && searchText.length >= 3 ? queryVec.vec : null;
+
+  // Search applies before the domain tabs so their counts stay accurate.
+  const searched = useMemo(() => {
+    const words = searchText.toLowerCase().split(/\s+/).filter(Boolean);
+    if (!words.length) return source;
+    const keyword = (p: ResearchPaper) => {
+      const hay = [p.title, p.abstract, p.primaryAffiliation, p.domain, ...p.authors, ...p.tags].join(' ').toLowerCase();
+      return words.every((w) => hay.includes(w));
+    };
+    if (!semantic) return source.filter(keyword);
+
+    // Keep keyword matches, plus papers whose meaning is unusually close to the query.
+    const scored = source.map((p) => ({ p, hit: keyword(p), sim: p.vec ? cosine(semantic, decodeVec(p.vec)) : 0 }));
+    const { mean, std } = stats(scored.filter((x) => x.sim).map((x) => x.sim));
+    const cutoff = mean + 1.1 * std;
+    return scored
+      .filter((x) => x.hit || (x.sim > 0 && x.sim >= cutoff))
+      .sort((a, b) => b.sim + (b.hit ? 0.04 : 0) - (a.sim + (a.hit ? 0.04 : 0)))
+      .map((x) => x.p);
+  }, [source, searchText, semantic]);
+
+  const domainCounts = useMemo(() => {
+    const counts: Record<string, number> = { All: searched.length };
+    for (const d of DOMAINS) if (d !== 'All') counts[d] = searched.filter((p) => p.domain === d).length;
+    return counts;
+  }, [searched]);
+
+  const visible = filter.domain === 'All' ? searched : searched.filter((p) => p.domain === filter.domain);
+  const isStale = deferredQuery !== filter.searchQuery;
+  const isLiveFeed = !filter.bookmarkedOnly && filter.feed !== 'classics';
+  const loadingLive = isLiveFeed && status === 'loading' && live.length === 0;
+  const failedLive = isLiveFeed && status === 'error' && live.length === 0;
+
+  const statusLine = filter.bookmarkedOnly ? (
+    `${visible.length} saved paper${visible.length === 1 ? '' : 's'}`
+  ) : searchText && isLiveFeed ? (
+    <span className="inline-flex flex-wrap items-center gap-x-1.5">
+      {visible.length} result{visible.length === 1 ? '' : 's'}
+      {semantic ? (
+        <>
+          , matched by meaning <Sparkles className="size-3.5 text-accent-text" aria-hidden />
+        </>
+      ) : (
+        ', matched by keyword'
+      )}
+    </span>
+  ) : isLiveFeed ? (
+    <>
+      {visible.length} papers
+      {filter.feed === 'foryou' ? ', closest to your reading first' : filter.feed === 'latest' ? ', newest first' : pipeline ? ', ranked by the AI pipeline' : ', ranked by community upvotes'}.
+      {updatedAt && <> Updated {timeAgo(new Date(updatedAt).toISOString())}.</>}{' '}
+      <button onClick={refresh} className="inline-flex items-center gap-1 text-ink underline-offset-4 hover:underline">
+        <RefreshCw className="size-3.5" /> Refresh
+      </button>
+    </>
+  ) : (
+    `${visible.length} foundational papers, each with summaries in English, Hindi and Marathi.`
+  );
+
+  const openAssistant = useCallback(() => setPanel('assistant'), []);
+
+  const mobileTab: MobileTab = panel === 'review' ? 'review' : panel === 'progress' ? 'progress' : filter.bookmarkedOnly ? 'saved' : 'explore';
+
+  const onMobileSelect = (tab: MobileTab) => {
+    if (tab === 'review') setPanel('review');
+    else if (tab === 'progress') setPanel('progress');
+    else {
+      setPanel(null);
+      patchFilter({ bookmarkedOnly: tab === 'saved' });
+      if (tab === 'saved') scrollToFeed();
+      else window.scrollTo({ top: 0, behavior: 'smooth' });
     }
   };
 
-  // Update filter helper
-  const handleFilterChange = (newValues: Partial<FilterState>) => {
-    setFilter((prev) => ({ ...prev, ...newValues }));
-  };
-
-  // Reset filters
-  const handleResetFilters = () => {
-    setFilter(INITIAL_FILTER);
-  };
-
-  // Filter and Sort calculation
-  const filteredPapers = useMemo(() => {
-    return papers
-      .filter((paper) => {
-        // Domain match
-        if (filter.domain !== 'All' && paper.domain !== filter.domain) {
-          return false;
-        }
-
-        // Tea blend match
-        if (filter.teaBlend !== 'All' && paper.teaBlend !== filter.teaBlend) {
-          return false;
-        }
-
-        // Bookmark filter
-        if (filter.bookmarkedOnly && !bookmarkedIds.includes(paper.id)) {
-          return false;
-        }
-
-        // Search query
-        if (filter.searchQuery.trim()) {
-          const q = filter.searchQuery.toLowerCase();
-          const matchTitle = paper.title.toLowerCase().includes(q);
-          const matchAbstract = paper.abstract.toLowerCase().includes(q);
-          const matchAuthors = paper.authors.some((a) => a.toLowerCase().includes(q));
-          const matchTags = paper.tags.some((t) => t.toLowerCase().includes(q));
-          const matchAffiliation = paper.primaryAffiliation.toLowerCase().includes(q);
-
-          if (!matchTitle && !matchAbstract && !matchAuthors && !matchTags && !matchAffiliation) {
-            return false;
-          }
-        }
-
-        return true;
-      })
-      .sort((a, b) => {
-        switch (filter.sortBy) {
-          case 'trending':
-            return b.brewCount - a.brewCount;
-          case 'newest':
-            return new Date(b.date).getTime() - new Date(a.date).getTime();
-          case 'citations':
-            return b.citations - a.citations;
-          case 'readingTimeAsc':
-            return a.readingTimeMinutes - b.readingTimeMinutes;
-          case 'rating':
-            return b.rating - a.rating;
-          default:
-            return 0;
-        }
-      });
-  }, [papers, filter, bookmarkedIds]);
-
-  const featuredPaper = papers[0];
+  const itemProps = (p: ResearchPaper) => ({
+    paper: p,
+    language: state.preferredLanguage,
+    isBookmarked: state.bookmarks.includes(p.id),
+    isRead: readIds.has(p.id),
+    onToggleBookmark: toggleBookmark,
+    onOpen: openPaper,
+    onShare,
+  });
 
   return (
-    <div className="min-h-screen flex flex-col bg-tea-50 dark:bg-stone-950 text-stone-800 dark:text-stone-100 transition-colors pb-16 md:pb-0 font-sans">
-      
-      {/* Toast Notification */}
-      {toastMessage && (
-        <div className="fixed bottom-20 md:bottom-8 right-4 md:right-8 z-50 bg-stone-900 text-white dark:bg-amber-100 dark:text-stone-900 px-4 py-2.5 rounded-2xl shadow-xl flex items-center gap-2 text-xs sm:text-sm font-semibold border border-stone-700 animate-bounce">
-          <Sparkles className="w-4 h-4 text-amber-400 dark:text-amber-700" />
-          <span>{toastMessage}</span>
-        </div>
-      )}
+    <div className="flex min-h-dvh flex-col">
+      <a href="#feed" className="btn btn-primary sr-only z-50 focus:not-sr-only focus:fixed focus:top-3 focus:left-3">
+        Skip to papers
+      </a>
 
-      {/* Top Navigation */}
       <Navbar
-        streakDays={streakDays}
-        xpPoints={xpPoints}
-        bookmarkedCount={bookmarkedIds.length}
-        preferredLanguage={preferredLanguage}
-        onLanguageChange={(lang) => {
-          setPreferredLanguage(lang);
-          showToast(`Preferred summary language set to ${lang.toUpperCase()}`);
+        savedOnly={filter.bookmarkedOnly}
+        onToggleSaved={() => {
+          patchFilter({ bookmarkedOnly: !filter.bookmarkedOnly });
+          scrollToFeed();
         }}
-        isDarkMode={isDarkMode}
-        onToggleDarkMode={() => setIsDarkMode(!isDarkMode)}
-        onOpenBookmarks={() => {
-          setFilter((prev) => ({ ...prev, bookmarkedOnly: !prev.bookmarkedOnly }));
-        }}
-        onOpenFoundingModal={() => setIsFoundingOpen(true)}
-        searchQuery={filter.searchQuery}
-        onSearchChange={(q) => handleFilterChange({ searchQuery: q })}
+        onOpenPalette={() => setPanel('palette')}
+        onOpenProgress={() => setPanel('progress')}
+        onOpenFounding={() => setPanel('founding')}
       />
 
-      {/* Tech Tea Live Ticker */}
-      <TechTeaTicker />
+      <HeroSection featured={featured} liveCount={live.length} loading={status === 'loading' && live.length === 0} onRead={openPaper} onBrowse={scrollToFeed} />
 
-      {/* Hero Section */}
-      <HeroSection
-        featuredPaper={featuredPaper}
-        onReadFeatured={(p) => {
-          setSelectedPaper(p);
-          setXpPoints((x) => x + 25);
-          showToast('Fresh paper brewed! (+25 XP)');
-        }}
-        totalPapersCount={papers.length}
-      />
+      <PipelinePanel />
 
-      {/* Main Exploration Section */}
-      <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 flex-1 w-full space-y-6">
-        
-        {/* Section Header */}
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-          <div>
-            <h2 className="font-serif text-2xl sm:text-3xl font-bold text-stone-900 dark:text-stone-50 flex items-center gap-2">
-              <span>Fresh Discoveries</span>
-              <span className="text-sm font-sans font-normal text-stone-500">
-                ({filteredPapers.length} results)
-              </span>
-            </h2>
-            <p className="text-xs sm:text-sm text-stone-500 dark:text-stone-400">
-              Personalized research feed filtered by domain, depth, and reading duration.
-            </p>
+      <main id="feed" ref={feedRef} className="mx-auto grid w-full max-w-7xl flex-1 scroll-mt-16 gap-12 px-5 pt-16 sm:px-8 lg:grid-cols-12 lg:gap-14">
+        <div className="min-w-0 lg:col-span-8">
+          <h2 className="font-serif text-4xl font-medium">{filter.bookmarkedOnly ? 'Saved papers' : HEADINGS[filter.feed]}</h2>
+          <p className="mt-2 max-w-xl text-muted">
+            {filter.bookmarkedOnly ? 'Papers you saved to read later. Their flashcards join your review deck.' : SUBHEADS[filter.feed]}
+          </p>
+
+          <div className="mt-8">
+            <FilterBar
+              filter={filter}
+              onChange={patchFilter}
+              onReset={() => setFilter((f) => ({ ...INITIAL_FILTER, feed: f.feed }))}
+              domainCounts={domainCounts}
+              status={statusLine}
+              viewMode={state.viewMode}
+              onViewMode={setViewMode}
+              searchRef={searchRef}
+            />
           </div>
 
-          {filter.bookmarkedOnly && (
-            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-xl bg-amber-100 dark:bg-amber-950/70 text-amber-800 dark:text-amber-300 text-xs font-semibold self-start sm:self-auto">
-              <span>Showing Saved Only</span>
-              <button
-                onClick={() => handleFilterChange({ bookmarkedOnly: false })}
-                className="hover:underline font-bold"
-              >
-                Clear
-              </button>
-            </div>
-          )}
+          <div className={`mt-6 transition-opacity duration-200 ${isStale ? 'opacity-60' : ''}`}>
+            {loadingLive ? (
+              <div className="grid gap-4 md:grid-cols-2" aria-label="Loading papers">
+                {Array.from({ length: 6 }, (_, i) => (
+                  <div key={i} className="space-y-3 rounded-xl border border-line bg-surface p-6">
+                    <div className="h-3 w-1/3 animate-pulse rounded bg-sunken" />
+                    <div className="h-5 w-11/12 animate-pulse rounded bg-sunken" />
+                    <div className="h-5 w-2/3 animate-pulse rounded bg-sunken" />
+                    <div className="h-3 w-1/2 animate-pulse rounded bg-sunken" />
+                    <div className="space-y-2 pt-3">
+                      <div className="h-3 w-full animate-pulse rounded bg-sunken" />
+                      <div className="h-3 w-full animate-pulse rounded bg-sunken" />
+                      <div className="h-3 w-4/5 animate-pulse rounded bg-sunken" />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ) : failedLive ? (
+              <div className="rounded-xl border border-dashed border-line-strong px-6 py-16 text-center">
+                <h3 className="font-serif text-xl font-medium">Couldn't reach the live feed</h3>
+                <p className="mx-auto mt-2 max-w-sm text-muted">Check your connection and try again. The classics are always available.</p>
+                <div className="mt-6 flex justify-center gap-3">
+                  <button onClick={refresh} className="btn btn-primary">
+                    Try again
+                  </button>
+                  <button onClick={() => patchFilter({ feed: 'classics' })} className="btn btn-secondary">
+                    Read the classics
+                  </button>
+                </div>
+              </div>
+            ) : visible.length > 0 ? (
+              state.viewMode === 'grid' ? (
+                <div className="grid gap-4 md:grid-cols-2">
+                  {visible.map((p) => (
+                    <PaperCard key={p.id} {...itemProps(p)} />
+                  ))}
+                </div>
+              ) : (
+                <div className="divide-y divide-line border-b border-line">
+                  {visible.map((p) => (
+                    <PaperListItem key={p.id} {...itemProps(p)} />
+                  ))}
+                </div>
+              )
+            ) : filter.feed === 'foryou' && !filter.bookmarkedOnly && !searchText && filter.domain === 'All' ? (
+              <div className="rounded-xl border border-dashed border-line-strong px-6 py-16 text-center">
+                <h3 className="font-serif text-xl font-medium">{taste ? 'You’re all caught up' : 'This feed learns from what you read'}</h3>
+                <p className="mx-auto mt-2 max-w-sm text-muted">
+                  {taste
+                    ? 'You have read every paper that matches your interests today. New ones arrive with the next refresh.'
+                    : 'Open or save a few papers. ResearchTea then finds unread papers with a similar meaning and lists them here.'}
+                </p>
+                <button onClick={() => patchFilter({ feed: 'trending' })} className="btn btn-secondary mt-6">
+                  Browse today’s top picks
+                </button>
+              </div>
+            ) : (
+              <div className="rounded-xl border border-dashed border-line-strong px-6 py-16 text-center">
+                <h3 className="font-serif text-xl font-medium">
+                  {filter.bookmarkedOnly && state.bookmarks.length === 0 ? 'Nothing saved yet' : 'No papers match'}
+                </h3>
+                <p className="mx-auto mt-2 max-w-sm text-muted">
+                  {filter.bookmarkedOnly && state.bookmarks.length === 0
+                    ? 'Use the bookmark on any paper to keep it here.'
+                    : 'Try another search or domain.'}
+                </p>
+                <button onClick={() => setFilter(INITIAL_FILTER)} className="btn btn-secondary mt-6">
+                  Show today’s top picks
+                </button>
+              </div>
+            )}
+          </div>
         </div>
 
-        {/* Dynamic Filter & Sort Bar */}
-        <FilterBar
-          filter={filter}
-          onFilterChange={handleFilterChange}
-          onResetFilters={handleResetFilters}
-          totalFilteredCount={filteredPapers.length}
-          totalCount={papers.length}
-        />
-
-        {/* Content View: Grid or List */}
-        {filteredPapers.length > 0 ? (
-          filter.viewMode === 'grid' ? (
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
-              {filteredPapers.map((paper) => (
-                <PaperCard
-                  key={paper.id}
-                  paper={paper}
-                  isBookmarked={bookmarkedIds.includes(paper.id)}
-                  onToggleBookmark={handleToggleBookmark}
-                  onOpenDetails={(p) => {
-                    setSelectedPaper(p);
-                    setXpPoints((x) => x + 20);
-                  }}
-                />
-              ))}
-            </div>
-          ) : (
-            <div className="space-y-3">
-              {filteredPapers.map((paper) => (
-                <PaperListItem
-                  key={paper.id}
-                  paper={paper}
-                  isBookmarked={bookmarkedIds.includes(paper.id)}
-                  onToggleBookmark={handleToggleBookmark}
-                  onOpenDetails={(p) => {
-                    setSelectedPaper(p);
-                    setXpPoints((x) => x + 20);
-                  }}
-                />
-              ))}
-            </div>
-          )
-        ) : (
-          /* Empty State */
-          <div className="text-center py-16 px-4 bg-white/60 dark:bg-stone-900/60 rounded-3xl border border-dashed border-tea-200 dark:border-stone-800 max-w-lg mx-auto space-y-3">
-            <div className="w-12 h-12 mx-auto rounded-2xl bg-amber-100 dark:bg-stone-800 flex items-center justify-center text-amber-700">
-              <SearchX className="w-6 h-6" />
-            </div>
-            <h3 className="font-serif text-lg font-bold text-stone-900 dark:text-stone-100">
-              No matching research found
-            </h3>
-            <p className="text-xs sm:text-sm text-stone-500 dark:text-stone-400">
-              We couldn't find any papers matching your current search or filter combination.
-            </p>
-            <button
-              onClick={handleResetFilters}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-amber-700 hover:bg-amber-800 text-white text-xs font-semibold shadow-sm transition"
-            >
-              <RotateCcw className="w-3.5 h-3.5" />
-              <span>Reset All Filters</span>
-            </button>
-          </div>
-        )}
-
+        <div className="lg:col-span-4">
+          <Sidebar onReview={() => setPanel('review')} onOpenProgress={() => setPanel('progress')} />
+        </div>
       </main>
 
-      {/* Detail Modal / Drawer */}
-      <PaperDetailModal
-        paper={selectedPaper}
-        onClose={() => setSelectedPaper(null)}
-        isBookmarked={selectedPaper ? bookmarkedIds.includes(selectedPaper.id) : false}
-        onToggleBookmark={handleToggleBookmark}
-        preferredLanguage={preferredLanguage}
-      />
-
-      {/* Founding 50 Modal */}
-      <FoundingModal
-        isOpen={isFoundingOpen}
-        onClose={() => setIsFoundingOpen(false)}
-      />
-
-      {/* Mobile Sticky Tab Navigation */}
-      <MobileNav
-        activeTab={mobileTab}
-        onTabChange={handleMobileTabChange}
-        bookmarkedCount={bookmarkedIds.length}
-        streakDays={streakDays}
-      />
-
-      {/* Footer */}
       <Footer />
 
+      <PaperDetailModal paper={selected} onClose={closePaper} onOpenPaper={openPaper} />
+      <CommandPalette
+        open={panel === 'palette'}
+        onClose={() => setPanel(null)}
+        isDark={isDark}
+        onOpenPaper={openPaper}
+        onOpenProgress={() => setPanel('progress')}
+        onStartReview={() => setPanel('review')}
+        onOpenFounding={() => setPanel('founding')}
+        onOpenAssistant={openAssistant}
+        onShowSaved={() => {
+          patchFilter({ bookmarkedOnly: true });
+          scrollToFeed();
+        }}
+        onSearchFeed={(q) => {
+          patchFilter({ searchQuery: q, bookmarkedOnly: false });
+          scrollToFeed();
+        }}
+      />
+      <ProgressDrawer open={panel === 'progress'} onClose={() => setPanel(null)} onOpenPaper={openPaper} onStartReview={() => setPanel('review')} />
+      <ReviewSession open={panel === 'review'} onClose={() => setPanel(null)} />
+      <FoundingModal open={panel === 'founding'} onClose={() => setPanel(null)} />
+      <Assistant open={panel === 'assistant'} onClose={() => setPanel(null)} onOpenPaper={openPaper} />
+      {panel !== 'assistant' && <AssistantLauncher onOpen={openAssistant} />}
+
+      <MobileNav active={mobileTab} onSelect={onMobileSelect} />
     </div>
   );
-};
-
-export default App;
+}

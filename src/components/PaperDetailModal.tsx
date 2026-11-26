@@ -1,469 +1,495 @@
-import React, { useState } from 'react';
-import { 
-  X, 
-  Bookmark, 
-  Share2, 
-  ExternalLink, 
-  Sparkles, 
-  Layers, 
-  Languages, 
-  MessageSquare, 
-  CheckCircle, 
-  RotateCw, 
-  HelpCircle,
-  Clock,
-  Award,
-  Send,
-  Zap
-} from 'lucide-react';
-import { ResearchPaper, SupportedLanguage } from '../types';
+import { useEffect, useMemo, useState } from 'react';
+import { Bookmark, Check, ChevronLeft, ChevronRight, Copy, ExternalLink, Share2, Sparkles, Square, Volume2, X } from 'lucide-react';
+import { Dialog } from './ui/Dialog';
+import { Flashcard, RatingBar } from './Flashcard';
+import { PaperStat, PaperTags } from './PaperCard';
+import { Chat } from './Chat';
+import { SIGNAL_LABEL } from './PipelinePanel';
+import { useStore } from '../state/store';
+import { usePapers } from '../state/papers';
+import { useToast } from '../state/toast';
+import { useSpeech } from '../hooks/useSpeech';
+import { useHotkeys } from '../hooks/useHotkeys';
+import { cite, type CitationStyle } from '../lib/citation';
+import { formatDate } from '../lib/date';
+import { LANGUAGES, summaryIn } from '../lib/meta';
+import { copyText, sharePaper } from '../lib/share';
+import { isDue } from '../lib/srs';
+import { cosine, decodeVec } from '../lib/vector';
+import type { AISignals, PaperAI, ResearchPaper, ReviewRating, SupportedLanguage } from '../types';
 
 interface PaperDetailModalProps {
   paper: ResearchPaper | null;
   onClose: () => void;
-  isBookmarked: boolean;
-  onToggleBookmark: (paperId: string) => void;
-  preferredLanguage: SupportedLanguage;
+  onOpenPaper: (paper: ResearchPaper) => void;
 }
 
-export const PaperDetailModal: React.FC<PaperDetailModalProps> = ({
-  paper,
-  onClose,
-  isBookmarked,
-  onToggleBookmark,
-  preferredLanguage: initialLang,
-}) => {
-  if (!paper) return null;
+export function PaperDetailModal({ paper, onClose, onOpenPaper }: PaperDetailModalProps) {
+  // Keep the last paper rendered while the dialog animates closed.
+  const [shown, setShown] = useState(paper);
+  if (paper && paper !== shown) setShown(paper);
 
-  const [activeTab, setActiveTab] = useState<'summary' | 'takeaways' | 'flashcards' | 'ask'>('summary');
-  const [selectedLang, setSelectedLang] = useState<SupportedLanguage>(initialLang);
-  const [currentFlashcardIndex, setCurrentFlashcardIndex] = useState(0);
-  const [isFlipped, setIsFlipped] = useState(false);
-  const [askQuery, setAskQuery] = useState('');
-  const [chatMessages, setChatMessages] = useState<Array<{ role: 'user' | 'ai'; text: string }>>([
-    {
-      role: 'ai',
-      text: `Hello! I've ingested "${paper.title}". What would you like to clarify? You can ask about methodology, real-world constraints, or implementation details!`
-    }
-  ]);
+  return (
+    <Dialog open={!!paper} onClose={onClose} label={shown?.title ?? 'Paper details'} className="h-[94dvh] sm:h-[min(88dvh,54rem)]">
+      {shown && <PaperDetail key={shown.id} paper={shown} open={!!paper} onClose={onClose} onOpenPaper={onOpenPaper} />}
+    </Dialog>
+  );
+}
 
-  const handleAskSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!askQuery.trim()) return;
+type Tab = 'summary' | 'takeaways' | 'flashcards' | 'ask' | 'cite';
 
-    const userText = askQuery;
-    setChatMessages((prev) => [...prev, { role: 'user', text: userText }]);
-    setAskQuery('');
+function PaperDetail({ paper, open, onClose, onOpenPaper }: { paper: ResearchPaper; open: boolean; onClose: () => void; onOpenPaper: (p: ResearchPaper) => void }) {
+  const store = useStore();
+  const toast = useToast();
+  const [tab, setTab] = useState<Tab>('summary');
+  const bookmarked = store.isBookmarked(paper.id);
 
-    setTimeout(() => {
-      let aiReply = '';
-      const lower = userText.toLowerCase();
-      if (lower.includes('limit') || lower.includes('drawback')) {
-        aiReply = `Key limitations identified in this paper: 1) High training compute thresholds, 2) Vulnerability to edge distribution shifts, and 3) Potential quadratic scaling in un-optimized attention paths.`;
-      } else if (lower.includes('simple') || lower.includes('eli5')) {
-        aiReply = `In simple terms: Imagine you're reading a giant book. Instead of reading word-by-word with a magnifying glass, this method lets you glance at the whole page instantly and highlight the connected ideas!`;
-      } else if (lower.includes('code') || lower.includes('implement')) {
-        aiReply = `You can implement the core module with standard PyTorch or Hugging Face. The paper recommends setting learning rate warmups for the first 4,000 steps and using AdamW with beta2=0.98.`;
-      } else {
-        aiReply = `Based on the paper: "${paper.practicalImpact}" The primary breakthrough centers on ${paper.keyTakeaways[0]}`;
-      }
-      setChatMessages((prev) => [...prev, { role: 'ai', text: aiReply }]);
-    }, 600);
-  };
+  const tabs: { id: Tab; label: string }[] = [
+    { id: 'summary', label: 'Summary' },
+    { id: 'takeaways', label: 'Takeaways' },
+    { id: 'flashcards', label: `Flashcards (${paper.flashcards.length})` },
+    { id: 'ask', label: 'Ask AI' },
+    { id: 'cite', label: 'Cite' },
+  ];
 
-  const currentFlashcard = paper.flashcards[currentFlashcardIndex] || {
-    front: 'Core concept of this paper',
-    back: paper.summary.en,
-    tag: 'Overview'
+  const onShare = async () => {
+    const r = await sharePaper(paper);
+    if (r === 'copied') toast('Link copied');
+    if (r === 'failed') toast('Could not copy the link');
   };
 
   return (
-    <div className="fixed inset-0 z-50 overflow-y-auto bg-stone-900/70 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 md:p-6 animate-fadeIn">
-      
-      <div 
-        className="bg-white dark:bg-stone-900 rounded-3xl max-w-4xl w-full max-h-[92vh] flex flex-col shadow-2xl border border-tea-200 dark:border-stone-800 overflow-hidden"
-        onClick={(e) => e.stopPropagation()}
-      >
-        
-        {/* Header */}
-        <div className="p-5 sm:p-6 border-b border-tea-200/80 dark:border-stone-800 bg-tea-50/70 dark:bg-stone-900/90 relative">
-          
-          <div className="flex items-start justify-between gap-4">
-            <div className="space-y-1 pr-6">
-              <div className="flex items-center gap-2 flex-wrap">
-                <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-amber-600 text-white">
-                  {paper.domain}
-                </span>
-                <span className="text-xs font-bold px-2 py-0.5 rounded-full bg-tea-200/80 dark:bg-stone-800 text-stone-700 dark:text-stone-300">
-                  ☕ {paper.teaBlend}
-                </span>
-                <span className="text-xs text-stone-500">
-                  {paper.publishedIn} · {paper.date}
-                </span>
-              </div>
+    <div className="flex h-full flex-col">
+      {open && <title>{`${paper.title} | ResearchTea`}</title>}
 
-              <h2 className="font-serif text-xl sm:text-2xl font-bold text-stone-900 dark:text-stone-50 mt-1 leading-snug">
-                {paper.title}
-              </h2>
-
-              <p className="text-xs sm:text-sm text-stone-600 dark:text-stone-400">
-                {paper.authors.join(', ')} · <strong className="text-stone-700 dark:text-stone-300">{paper.primaryAffiliation}</strong>
-              </p>
-            </div>
-
-            <button
-              onClick={onClose}
-              className="p-2 rounded-xl text-stone-400 hover:text-stone-700 dark:hover:text-stone-200 hover:bg-tea-200/50 dark:hover:bg-stone-800 transition shrink-0"
-            >
-              <X className="w-5 h-5" />
-            </button>
+      <header className="border-b border-line px-6 pt-6 sm:px-10 sm:pt-8">
+        <div className="mx-auto mb-4 h-1 w-10 rounded-full bg-line-strong sm:hidden" aria-hidden />
+        <div className="flex items-start gap-4">
+          <div className="min-w-0 flex-1">
+            <PaperTags paper={paper} />
+            <h2 className="mt-3 font-serif text-2xl leading-tight font-medium text-balance sm:text-[2rem]">{paper.title}</h2>
+            <p className="mt-3 text-sm text-muted">
+              {paper.authors.join(', ')}
+              <span className="block text-ink/80">{paper.primaryAffiliation}</span>
+            </p>
           </div>
+          <button onClick={onClose} className="icon-btn -mt-1 -mr-2 shrink-0" aria-label="Close">
+            <X className="size-5" />
+          </button>
+        </div>
 
-          {/* Quick stats & action buttons */}
-          <div className="mt-4 flex flex-wrap items-center justify-between gap-3 text-xs text-stone-500 dark:text-stone-400 pt-3 border-t border-tea-200/50 dark:border-stone-800">
-            <div className="flex items-center gap-4">
-              <span className="flex items-center gap-1 font-semibold text-amber-700 dark:text-amber-400">
-                <Clock className="w-4 h-4" />
-                {paper.readingTimeMinutes} min brew
-              </span>
-              <span className="flex items-center gap-1">
-                <Award className="w-4 h-4 text-stone-400" />
-                {paper.citations.toLocaleString()} citations
-              </span>
-            </div>
-
-            <div className="flex items-center gap-2">
-              <button
-                onClick={() => onToggleBookmark(paper.id)}
-                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-semibold transition ${
-                  isBookmarked
-                    ? 'bg-amber-600 text-white border-amber-600'
-                    : 'bg-white dark:bg-stone-800 border-tea-200 dark:border-stone-700 text-stone-700 dark:text-stone-300'
-                }`}
-              >
-                <Bookmark className={`w-3.5 h-3.5 ${isBookmarked ? 'fill-white' : ''}`} />
-                <span>{isBookmarked ? 'Saved' : 'Save'}</span>
-              </button>
-
-              <a
-                href={paper.url}
-                target="_blank"
-                rel="noreferrer"
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-stone-900 dark:bg-stone-100 text-white dark:text-stone-900 font-semibold text-xs transition hover:opacity-90"
-              >
-                <span>Original Paper</span>
-                <ExternalLink className="w-3.5 h-3.5" />
+        <div className="mt-5 flex flex-wrap items-center justify-between gap-3">
+          <p className="flex flex-wrap gap-x-4 gap-y-1 text-[13px] text-muted tabular-nums">
+            <span>{paper.publishedIn}</span>
+            <span>{formatDate(paper.date)}</span>
+            <span>{paper.readingTimeMinutes} min read</span>
+            <PaperStat paper={paper} />
+          </p>
+          <div className="flex items-center gap-2">
+            <button onClick={() => store.toggleBookmark(paper.id)} aria-pressed={bookmarked} className={`btn h-9 ${bookmarked ? 'btn-primary' : 'btn-secondary'}`}>
+              <Bookmark className={`size-4 ${bookmarked ? 'fill-current' : ''}`} />
+              {bookmarked ? 'Saved' : 'Save'}
+            </button>
+            <button onClick={onShare} className="btn btn-secondary h-9" aria-label="Share">
+              <Share2 className="size-4" />
+              <span className="hidden sm:inline">Share</span>
+            </button>
+            <a href={paper.url} target="_blank" rel="noreferrer" className="btn btn-secondary h-9">
+              {paper.arxivId ? 'arXiv' : 'Original paper'} <ExternalLink className="size-3.5" />
+            </a>
+            {paper.arxivId && (
+              <a href={`https://arxiv.org/pdf/${paper.arxivId}`} target="_blank" rel="noreferrer" className="btn btn-secondary h-9">
+                PDF <ExternalLink className="size-3.5" />
               </a>
-            </div>
+            )}
           </div>
-
-          {/* Navigation Tabs */}
-          <div className="flex items-center gap-2 overflow-x-auto mt-4 pt-2 -mb-5 border-t border-tea-200/40 dark:border-stone-800/80">
-            <button
-              onClick={() => setActiveTab('summary')}
-              className={`flex items-center gap-1.5 px-4 py-2 border-b-2 text-xs sm:text-sm font-semibold transition whitespace-nowrap ${
-                activeTab === 'summary'
-                  ? 'border-amber-600 text-amber-700 dark:text-amber-400'
-                  : 'border-transparent text-stone-500 hover:text-stone-800 dark:hover:text-stone-200'
-              }`}
-            >
-              <Sparkles className="w-4 h-4" />
-              <span>AI Multilingual Summary</span>
-            </button>
-
-            <button
-              onClick={() => setActiveTab('takeaways')}
-              className={`flex items-center gap-1.5 px-4 py-2 border-b-2 text-xs sm:text-sm font-semibold transition whitespace-nowrap ${
-                activeTab === 'takeaways'
-                  ? 'border-amber-600 text-amber-700 dark:text-amber-400'
-                  : 'border-transparent text-stone-500 hover:text-stone-800 dark:hover:text-stone-200'
-              }`}
-            >
-              <Layers className="w-4 h-4" />
-              <span>Key Takeaways</span>
-            </button>
-
-            <button
-              onClick={() => setActiveTab('flashcards')}
-              className={`flex items-center gap-1.5 px-4 py-2 border-b-2 text-xs sm:text-sm font-semibold transition whitespace-nowrap ${
-                activeTab === 'flashcards'
-                  ? 'border-amber-600 text-amber-700 dark:text-amber-400'
-                  : 'border-transparent text-stone-500 hover:text-stone-800 dark:hover:text-stone-200'
-              }`}
-            >
-              <Zap className="w-4 h-4 text-amber-500" />
-              <span>Flashcards ({paper.flashcards.length})</span>
-            </button>
-
-            <button
-              onClick={() => setActiveTab('ask')}
-              className={`flex items-center gap-1.5 px-4 py-2 border-b-2 text-xs sm:text-sm font-semibold transition whitespace-nowrap ${
-                activeTab === 'ask'
-                  ? 'border-amber-600 text-amber-700 dark:text-amber-400'
-                  : 'border-transparent text-stone-500 hover:text-stone-800 dark:hover:text-stone-200'
-              }`}
-            >
-              <MessageSquare className="w-4 h-4" />
-              <span>Ask This Paper</span>
-            </button>
-          </div>
-
         </div>
 
-        {/* Tab Content Body */}
-        <div className="p-5 sm:p-6 overflow-y-auto flex-1 space-y-6">
-          
-          {/* TAB 1: SUMMARY (MULTILINGUAL) */}
-          {activeTab === 'summary' && (
-            <div className="space-y-4">
-              
-              {/* Language Switcher Bar */}
-              <div className="flex items-center justify-between p-3 rounded-2xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200/80 dark:border-amber-900/50">
-                <div className="flex items-center gap-2 text-xs font-semibold text-amber-900 dark:text-amber-300">
-                  <Languages className="w-4 h-4" />
-                  <span>Choose Explanation Language:</span>
-                </div>
-                
-                <div className="flex items-center gap-1">
-                  <button
-                    onClick={() => setSelectedLang('en')}
-                    className={`px-3 py-1 rounded-xl text-xs font-bold transition ${
-                      selectedLang === 'en'
-                        ? 'bg-amber-600 text-white shadow-sm'
-                        : 'text-stone-600 dark:text-stone-300 hover:bg-amber-100 dark:hover:bg-amber-900/60'
-                    }`}
-                  >
-                    English
-                  </button>
-                  <button
-                    onClick={() => setSelectedLang('hi')}
-                    className={`px-3 py-1 rounded-xl text-xs font-bold transition ${
-                      selectedLang === 'hi'
-                        ? 'bg-amber-600 text-white shadow-sm'
-                        : 'text-stone-600 dark:text-stone-300 hover:bg-amber-100 dark:hover:bg-amber-900/60'
-                    }`}
-                  >
-                    हिन्दी
-                  </button>
-                  <button
-                    onClick={() => setSelectedLang('mr')}
-                    className={`px-3 py-1 rounded-xl text-xs font-bold transition ${
-                      selectedLang === 'mr'
-                        ? 'bg-amber-600 text-white shadow-sm'
-                        : 'text-stone-600 dark:text-stone-300 hover:bg-amber-100 dark:hover:bg-amber-900/60'
-                    }`}
-                  >
-                    मराठी
-                  </button>
-                </div>
-              </div>
-
-              {/* Summary Text Box */}
-              <div className="p-5 rounded-2xl bg-tea-50/70 dark:bg-stone-800/50 border border-tea-200/60 dark:border-stone-700/60 leading-relaxed text-sm sm:text-base text-stone-800 dark:text-stone-100 font-sans shadow-sm">
-                <h4 className="text-xs uppercase tracking-wider font-bold text-amber-700 dark:text-amber-400 mb-2 flex items-center gap-1.5">
-                  <Sparkles className="w-3.5 h-3.5" />
-                  {selectedLang === 'en' ? 'Core Essence & Intuition' : selectedLang === 'hi' ? 'मुख्य निष्कर्ष और समझ' : 'मुख्य सार आणि विश्लेषण'}
-                </h4>
-                <p className="text-stone-700 dark:text-stone-200 leading-relaxed text-base">
-                  {paper.summary[selectedLang]}
-                </p>
-              </div>
-
-              {/* Practical Impact Box */}
-              <div className="p-4 rounded-2xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-900/50 text-xs sm:text-sm text-emerald-900 dark:text-emerald-300">
-                <strong className="font-bold flex items-center gap-1 mb-1">
-                  🌍 Why it matters to developers & researchers today:
-                </strong>
-                <p>{paper.practicalImpact}</p>
-              </div>
-
-              {/* Original Abstract Accordion */}
-              <div className="p-4 rounded-2xl bg-stone-50 dark:bg-stone-800/30 border border-stone-200 dark:border-stone-800">
-                <h4 className="text-xs font-bold uppercase tracking-wider text-stone-500 dark:text-stone-400 mb-1">
-                  Original Publication Abstract
-                </h4>
-                <p className="text-xs sm:text-sm text-stone-600 dark:text-stone-300 italic leading-relaxed">
-                  "{paper.abstract}"
-                </p>
-              </div>
-
-            </div>
-          )}
-
-          {/* TAB 2: KEY TAKEAWAYS */}
-          {activeTab === 'takeaways' && (
-            <div className="space-y-4">
-              <h4 className="text-sm font-bold text-stone-900 dark:text-stone-100 flex items-center gap-1.5">
-                <Layers className="w-4 h-4 text-amber-600" />
-                <span>Critical Architectural Insights</span>
-              </h4>
-
-              <div className="grid gap-3">
-                {paper.keyTakeaways.map((takeaway, idx) => (
-                  <div 
-                    key={idx}
-                    className="p-4 rounded-2xl bg-tea-50/60 dark:bg-stone-800/60 border border-tea-200/80 dark:border-stone-700/80 flex items-start gap-3"
-                  >
-                    <span className="flex h-6 w-6 rounded-full bg-amber-600 text-white text-xs font-bold items-center justify-center shrink-0 mt-0.5">
-                      {idx + 1}
-                    </span>
-                    <p className="text-xs sm:text-sm text-stone-700 dark:text-stone-200 leading-relaxed font-medium">
-                      {takeaway}
-                    </p>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {/* TAB 3: FLASHCARDS */}
-          {activeTab === 'flashcards' && (
-            <div className="space-y-4 max-w-xl mx-auto py-2">
-              <div className="flex items-center justify-between text-xs text-stone-500">
-                <span>Card {currentFlashcardIndex + 1} of {paper.flashcards.length || 1}</span>
-                <span className="font-semibold text-amber-700 dark:text-amber-400">Click card to reveal answer</span>
-              </div>
-
-              <div 
-                onClick={() => setIsFlipped(!isFlipped)}
-                className="cursor-pointer min-h-[220px] p-6 rounded-3xl bg-gradient-to-br from-amber-50 to-orange-50 dark:from-stone-800 dark:to-stone-850 border-2 border-amber-300 dark:border-amber-600/50 shadow-lg flex flex-col justify-between transition-transform active:scale-98"
-              >
-                <div className="flex items-center justify-between">
-                  <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-amber-600 text-white">
-                    {currentFlashcard.tag}
-                  </span>
-                  <RotateCw className="w-4 h-4 text-stone-400 hover:rotate-180 transition-transform" />
-                </div>
-
-                <div className="my-auto py-4 text-center">
-                  {!isFlipped ? (
-                    <div>
-                      <span className="text-xs font-semibold text-amber-700 dark:text-amber-400 uppercase tracking-wider block mb-1">
-                        Question / Concept
-                      </span>
-                      <p className="font-serif text-lg font-bold text-stone-900 dark:text-stone-100">
-                        {currentFlashcard.front}
-                      </p>
-                    </div>
-                  ) : (
-                    <div>
-                      <span className="text-xs font-semibold text-emerald-600 dark:text-emerald-400 uppercase tracking-wider block mb-1">
-                        Verified Explanation
-                      </span>
-                      <p className="text-sm font-medium text-stone-800 dark:text-stone-200 leading-relaxed">
-                        {currentFlashcard.back}
-                      </p>
-                    </div>
-                  )}
-                </div>
-
-                <p className="text-center text-[11px] text-stone-400">
-                  {isFlipped ? 'Tap to see prompt' : 'Tap to see answer'}
-                </p>
-              </div>
-
-              {paper.flashcards.length > 1 && (
-                <div className="flex items-center justify-center gap-3 pt-2">
-                  <button
-                    disabled={currentFlashcardIndex === 0}
-                    onClick={() => {
-                      setCurrentFlashcardIndex((prev) => Math.max(0, prev - 1));
-                      setIsFlipped(false);
-                    }}
-                    className="px-4 py-2 rounded-xl text-xs font-semibold bg-tea-100 dark:bg-stone-800 text-stone-700 dark:text-stone-300 disabled:opacity-40"
-                  >
-                    Previous Card
-                  </button>
-                  <button
-                    disabled={currentFlashcardIndex === paper.flashcards.length - 1}
-                    onClick={() => {
-                      setCurrentFlashcardIndex((prev) => Math.min(paper.flashcards.length - 1, prev + 1));
-                      setIsFlipped(false);
-                    }}
-                    className="px-4 py-2 rounded-xl text-xs font-semibold bg-amber-600 text-white disabled:opacity-40"
-                  >
-                    Next Card
-                  </button>
-                </div>
-              )}
-            </div>
-          )}
-
-          {/* TAB 4: ASK THIS PAPER */}
-          {activeTab === 'ask' && (
-            <div className="space-y-4">
-              <div className="p-3 bg-amber-50 dark:bg-amber-950/40 rounded-2xl border border-amber-200/80 dark:border-amber-900/50 flex items-center justify-between text-xs">
-                <span className="font-semibold text-amber-900 dark:text-amber-300">
-                  ⚡ AI Paper Grounded Assistant
-                </span>
-                <span className="text-stone-500">Answers anchored strictly to paper text</span>
-              </div>
-
-              {/* Chat history */}
-              <div className="space-y-3 max-h-64 overflow-y-auto p-2">
-                {chatMessages.map((msg, i) => (
-                  <div 
-                    key={i} 
-                    className={`flex ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}
-                  >
-                    <div 
-                      className={`max-w-[85%] rounded-2xl p-3 text-xs sm:text-sm leading-relaxed ${
-                        msg.role === 'user'
-                          ? 'bg-amber-600 text-white rounded-br-none'
-                          : 'bg-tea-50 dark:bg-stone-800 text-stone-800 dark:text-stone-200 rounded-bl-none border border-tea-200 dark:border-stone-700'
-                      }`}
-                    >
-                      {msg.text}
-                    </div>
-                  </div>
-                ))}
-              </div>
-
-              {/* Prompt Suggestions */}
-              <div className="flex flex-wrap gap-1.5 pt-1">
-                <button
-                  onClick={() => setAskQuery('Explain the main breakthrough simply (ELI5)')}
-                  className="text-[11px] px-2.5 py-1 rounded-lg bg-tea-100 dark:bg-stone-800 text-stone-700 dark:text-stone-300 hover:bg-amber-100 transition"
-                >
-                  💡 Explain simply (ELI5)
-                </button>
-                <button
-                  onClick={() => setAskQuery('What are the key limitations & drawbacks?')}
-                  className="text-[11px] px-2.5 py-1 rounded-lg bg-tea-100 dark:bg-stone-800 text-stone-700 dark:text-stone-300 hover:bg-amber-100 transition"
-                >
-                  ⚠️ What are the limitations?
-                </button>
-                <button
-                  onClick={() => setAskQuery('How can I implement this in PyTorch?')}
-                  className="text-[11px] px-2.5 py-1 rounded-lg bg-tea-100 dark:bg-stone-800 text-stone-700 dark:text-stone-300 hover:bg-amber-100 transition"
-                >
-                  💻 PyTorch implementation hints
-                </button>
-              </div>
-
-              {/* Query Input */}
-              <form onSubmit={handleAskSubmit} className="relative flex items-center">
-                <input
-                  type="text"
-                  value={askQuery}
-                  onChange={(e) => setAskQuery(e.target.value)}
-                  placeholder="Ask a question about this paper..."
-                  className="w-full pl-4 pr-12 py-3 rounded-2xl bg-tea-50/80 dark:bg-stone-800/80 border border-tea-200 dark:border-stone-700 text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-amber-500/30"
-                />
-                <button
-                  type="submit"
-                  className="absolute right-2.5 p-2 rounded-xl bg-amber-600 text-white hover:bg-amber-700 transition"
-                >
-                  <Send className="w-4 h-4" />
-                </button>
-              </form>
-            </div>
-          )}
-
+        <div role="tablist" aria-label="Paper sections" className="no-scrollbar -mb-px mt-5 flex gap-6 overflow-x-auto">
+          {tabs.map((t) => (
+            <button
+              key={t.id}
+              role="tab"
+              id={`tab-${t.id}`}
+              aria-selected={tab === t.id}
+              aria-controls={`panel-${t.id}`}
+              data-autofocus={t.id === 'summary' || undefined}
+              onClick={() => setTab(t.id)}
+              className={`border-b-2 pb-3 text-sm whitespace-nowrap transition ${
+                tab === t.id ? 'border-ink font-medium text-ink' : 'border-transparent text-muted hover:text-ink'
+              }`}
+            >
+              {t.label}
+            </button>
+          ))}
         </div>
+      </header>
 
+      <div role="tabpanel" id={`panel-${tab}`} aria-labelledby={`tab-${tab}`} className="scroll-thin flex-1 overflow-y-auto overscroll-contain px-6 py-8 sm:px-10">
+        <div className="mx-auto max-w-2xl">
+          {tab === 'summary' && <SummaryTab paper={paper} onOpenPaper={onOpenPaper} />}
+          {tab === 'takeaways' && <TakeawaysTab paper={paper} />}
+          {tab === 'flashcards' && <FlashcardsTab paper={paper} active={open} />}
+          {tab === 'ask' && <AskTab paper={paper} />}
+          {tab === 'cite' && <CiteTab paper={paper} />}
+        </div>
       </div>
-
     </div>
   );
-};
+}
+
+const sectionTitle = 'font-serif text-lg font-medium';
+
+/* ---------------- Summary ---------------- */
+
+function SummaryTab({ paper, onOpenPaper }: { paper: ResearchPaper; onOpenPaper: (p: ResearchPaper) => void }) {
+  const { state, papers, recordLanguage } = useStore();
+  const { requestNotes, notesStatus } = usePapers();
+  const [lang, setLang] = useState<SupportedLanguage>(state.preferredLanguage);
+  const [notesError, setNotesError] = useState<string | null>(null);
+  const speech = useSpeech();
+  const summary = summaryIn(paper, lang);
+  const translating = !summary.translated && notesStatus(paper.id) === 'loading';
+
+  // Only count a language toward the Polyglot badge when a real translation was shown.
+  useEffect(() => {
+    if (summary.translated) recordLanguage(lang);
+  }, [lang, summary.translated, recordLanguage]);
+
+  // A new paper has no Hindi or Marathi summary yet: ask the AI for one the first time it is needed.
+  useEffect(() => {
+    if (summary.translated || paper.source !== 'live' || notesStatus(paper.id) !== 'idle') return;
+    requestNotes(paper).then(setNotesError);
+  }, [summary.translated, paper, notesStatus, requestNotes]);
+
+  // Read next: nearest papers in embedding space, or shared tags when a paper has no vector.
+  const related = useMemo(() => {
+    const others = papers.filter((p) => p.id !== paper.id);
+    if (paper.vec) {
+      const self = decodeVec(paper.vec);
+      const near = others
+        .filter((p) => p.vec)
+        .map((p) => ({ p, score: cosine(self, decodeVec(p.vec!)) }))
+        .sort((a, b) => b.score - a.score)
+        .slice(0, 3);
+      if (near.length) return near.map((x) => x.p);
+    }
+    const tags = new Set(paper.tags.map((t) => t.toLowerCase()));
+    return others
+      .map((p) => ({ p, score: (p.domain === paper.domain ? 2 : 0) + p.tags.filter((t) => tags.has(t.toLowerCase())).length }))
+      .filter((x) => x.score > 0)
+      .sort((a, b) => b.score - a.score || b.p.brewCount - a.p.brewCount)
+      .slice(0, 3)
+      .map((x) => x.p);
+  }, [paper, papers]);
+
+  return (
+    <div className="space-y-10">
+      <section>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div role="radiogroup" aria-label="Summary language" className="flex rounded-lg bg-sunken p-0.5">
+            {LANGUAGES.map((l) => (
+              <button
+                key={l.id}
+                role="radio"
+                aria-checked={lang === l.id}
+                lang={l.id}
+                onClick={() => {
+                  speech.stop();
+                  setLang(l.id);
+                }}
+                className={`rounded-md px-3 py-1.5 text-sm transition ${lang === l.id ? 'bg-surface font-medium shadow-sm' : 'text-muted hover:text-ink'}`}
+              >
+                {l.native}
+              </button>
+            ))}
+          </div>
+          {speech.supported && (
+            <button onClick={() => (speech.speaking ? speech.stop() : speech.speak(summary.text, summary.lang))} className="btn btn-quiet h-9">
+              {speech.speaking ? <Square className="size-3.5 fill-current" /> : <Volume2 className="size-4" />}
+              {speech.speaking ? 'Stop' : 'Listen'}
+            </button>
+          )}
+        </div>
+        {!summary.translated && (
+          <p className="mt-5 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg bg-sunken px-4 py-3 text-sm text-muted" aria-live="polite">
+            {translating ? (
+              <>
+                <span className="size-3.5 animate-spin rounded-full border-2 border-line-strong border-t-accent" aria-hidden />
+                Translating into <span lang={lang}>{LANGUAGES.find((l) => l.id === lang)?.native}</span>. Here it is in English meanwhile.
+              </>
+            ) : (
+              <>
+                <span>{notesError ?? 'The translation is not available yet.'} Showing English.</span>
+                <button onClick={() => requestNotes(paper).then(setNotesError)} className="font-medium text-ink underline underline-offset-4">
+                  Try again
+                </button>
+              </>
+            )}
+          </p>
+        )}
+        <p key={`${lang}-${summary.translated}`} lang={summary.lang} className="mt-6 animate-toast-in font-serif text-[1.35rem] leading-[1.6] text-pretty">
+          {summary.text}
+        </p>
+        <p className="mt-3 text-xs text-faint">AI-written summary. Check the original before citing it.</p>
+      </section>
+
+      {paper.practicalImpact && (
+        <section className="border-l-2 border-accent pl-5">
+          <h3 className={sectionTitle}>Why it matters</h3>
+          <p className="mt-2 leading-relaxed text-muted">{paper.practicalImpact}</p>
+        </section>
+      )}
+
+      {paper.ai && <RankingSection ai={paper.ai} origins={paper.origins} />}
+
+      {paper.projectPage && (
+        <a href={paper.projectPage} target="_blank" rel="noreferrer" className="btn btn-secondary">
+          Project page <ExternalLink className="size-3.5" />
+        </a>
+      )}
+
+      <details className="group border-y border-line py-4" open={paper.source === 'live'}>
+        <summary className="flex cursor-pointer list-none items-center justify-between text-sm font-medium">
+          Original abstract
+          <ChevronRight className="size-4 text-faint transition group-open:rotate-90" />
+        </summary>
+        <p className="mt-3 leading-relaxed text-muted">{paper.abstract}</p>
+      </details>
+
+      {related.length > 0 && (
+        <section>
+          <h3 className={sectionTitle}>Read next</h3>
+          <ul className="mt-3 divide-y divide-line">
+            {related.map((p) => (
+              <li key={p.id}>
+                <button onClick={() => onOpenPaper(p)} className="group flex w-full items-baseline justify-between gap-4 py-3 text-left">
+                  <span className="font-serif text-[17px] leading-snug group-hover:text-accent-text">{p.title}</span>
+                  <span className="shrink-0 text-[13px] text-faint">{p.readingTimeMinutes} min</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+    </div>
+  );
+}
+
+/* ---------------- Why it ranks here ---------------- */
+
+function RankingSection({ ai, origins }: { ai: PaperAI; origins?: string[] }) {
+  const rows = (Object.keys(SIGNAL_LABEL) as (keyof AISignals)[]).map((key) => ({ key, label: SIGNAL_LABEL[key], value: ai.signals[key] }));
+  const reviewed = ai.signals.judge !== null;
+
+  return (
+    <section aria-labelledby="ranking-heading" className="rounded-xl border border-line p-5">
+      <div className="flex items-baseline justify-between gap-4">
+        <h3 id="ranking-heading" className={sectionTitle}>
+          Why it ranks #{ai.rank} today
+        </h3>
+        <p className="text-sm text-muted">
+          Score <span className="font-medium text-ink tabular-nums">{ai.score}</span> of 100
+        </p>
+      </div>
+
+      <dl className="mt-4 space-y-2.5">
+        {rows.map((r) => (
+          <div key={r.key} className="grid grid-cols-[6.5rem_1fr_2.5rem] items-center gap-3 text-[13px]">
+            <dt className="text-muted">{r.label}</dt>
+            <dd className="h-1.5 overflow-hidden rounded-full bg-sunken">
+              <div className="h-full rounded-full bg-accent" style={{ width: `${Math.round((r.value ?? 0) * 100)}%` }} />
+            </dd>
+            <dd className="text-right text-muted tabular-nums">{r.value === null ? 'n/a' : Math.round(r.value * 100)}</dd>
+          </div>
+        ))}
+      </dl>
+
+      <p className="mt-4 text-[13px] leading-relaxed text-muted">
+        {reviewed
+          ? `The AI reviewer read the abstract and rated it ${ai.novelty}/10 for novelty, ${ai.impact}/10 for impact and ${ai.clarity}/10 for clarity.`
+          : 'This paper was ranked on community interest, freshness and topic fit. The AI reviewer reads only the top candidates of each run.'}
+        {origins && origins.length > 0 && ` Found in ${origins.join(', ')}.`}
+      </p>
+    </section>
+  );
+}
+
+/* ---------------- AI study notes ---------------- */
+
+/** Offers to write takeaways and flashcards for a new paper. Hidden once they exist. */
+function NotesPrompt({ paper, what }: { paper: ResearchPaper; what: string }) {
+  const { hasNotes, notesStatus, requestNotes } = usePapers();
+  const [error, setError] = useState<string | null>(null);
+  if (paper.source !== 'live' || hasNotes(paper.id)) return null;
+  const loading = notesStatus(paper.id) === 'loading';
+
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg bg-sunken px-4 py-3 text-sm" aria-live="polite">
+      <p className="text-muted">{error ?? `These ${what} are lifted from the abstract. The AI can write clearer ones.`}</p>
+      <button onClick={() => requestNotes(paper).then(setError)} disabled={loading} className="btn btn-secondary h-9">
+        {loading ? <span className="size-3.5 animate-spin rounded-full border-2 border-line-strong border-t-accent" aria-hidden /> : <Sparkles className="size-4" />}
+        {loading ? 'Writing' : error ? 'Try again' : 'Write with AI'}
+      </button>
+    </div>
+  );
+}
+
+/* ---------------- Takeaways ---------------- */
+
+function TakeawaysTab({ paper }: { paper: ResearchPaper }) {
+  return (
+    <div className="space-y-8">
+      <NotesPrompt paper={paper} what="takeaways" />
+      <ol className="divide-y divide-line border-y border-line">
+        {paper.keyTakeaways.map((t, i) => (
+          <li key={i} className="flex gap-5 py-5">
+            <span className="font-mono text-sm leading-7 text-faint">{String(i + 1).padStart(2, '0')}</span>
+            <p className="text-[17px] leading-relaxed">{t}</p>
+          </li>
+        ))}
+      </ol>
+      {paper.tags.length > 0 && <p className="text-sm text-muted">Topics: {paper.tags.join(', ')}</p>}
+    </div>
+  );
+}
+
+/* ---------------- Flashcards ---------------- */
+
+function FlashcardsTab({ paper, active }: { paper: ResearchPaper; active: boolean }) {
+  const { state, reviewCard } = useStore();
+  const [index, setIndex] = useState(0);
+  const [flipped, setFlipped] = useState(false);
+  const cards = paper.flashcards;
+  const card = cards[index];
+  const review = card ? state.srs[card.id] : undefined;
+
+  const go = (i: number) => {
+    setIndex((i + cards.length) % cards.length);
+    setFlipped(false);
+  };
+  const rate = (r: ReviewRating) => {
+    reviewCard(card.id, r);
+    if (cards.length > 1) go(index + 1);
+    else setFlipped(false);
+  };
+
+  useHotkeys(
+    {
+      ' ': () => setFlipped((f) => !f),
+      arrowright: () => go(index + 1),
+      arrowleft: () => go(index - 1),
+      '1': () => flipped && rate('again'),
+      '2': () => flipped && rate('good'),
+      '3': () => flipped && rate('easy'),
+    },
+    active && !!card,
+  );
+
+  if (!card) return <p className="text-muted">No flashcards for this paper yet.</p>;
+
+  return (
+    <div className="space-y-4">
+      <NotesPrompt paper={paper} what="flashcards" />
+      <div className="flex items-center justify-between text-[13px] text-muted">
+        <span className="tabular-nums">
+          Card {index + 1} of {cards.length}
+        </span>
+        <span className={review && !isDue(review) ? 'text-accent-text' : ''}>
+          {review ? (isDue(review) ? 'Due for review' : `Next review ${formatDate(review.due)}`) : 'New card'}
+        </span>
+      </div>
+
+      <Flashcard card={card} flipped={flipped} onFlip={() => setFlipped((f) => !f)} />
+
+      {flipped ? (
+        <RatingBar review={review} onRate={rate} />
+      ) : (
+        cards.length > 1 && (
+          <div className="flex items-center justify-center gap-3">
+            <button onClick={() => go(index - 1)} className="icon-btn" aria-label="Previous card">
+              <ChevronLeft className="size-4" />
+            </button>
+            <div className="flex gap-1.5">
+              {cards.map((c, i) => (
+                <span key={c.id} className={`size-1.5 rounded-full ${i === index ? 'bg-ink' : 'bg-line-strong'}`} />
+              ))}
+            </div>
+            <button onClick={() => go(index + 1)} className="icon-btn" aria-label="Next card">
+              <ChevronRight className="size-4" />
+            </button>
+          </div>
+        )
+      )}
+      <p className="text-center text-[13px] text-faint">Rate how well you knew it. Harder cards come back sooner.</p>
+    </div>
+  );
+}
+
+/* ---------------- Ask ---------------- */
+
+const SUGGESTIONS = ['Explain it simply', 'What is the main method?', 'What results does it report?', 'What are the limitations?'];
+
+function AskTab({ paper }: { paper: ResearchPaper }) {
+  return (
+    <Chat
+      paper={paper}
+      intro={
+        paper.arxivId
+          ? 'Ask anything about this paper. I search its full text on arXiv, answer from the passages I find, and point to the sections they came from.'
+          : 'Ask anything about this paper. I answer from its abstract and notes, and say so when something is not covered.'
+      }
+      suggestions={SUGGESTIONS}
+      placeholder="Ask about the method, results or limitations"
+    />
+  );
+}
+
+/* ---------------- Cite ---------------- */
+
+function CiteTab({ paper }: { paper: ResearchPaper }) {
+  const toast = useToast();
+  const [style, setStyle] = useState<CitationStyle>('apa');
+  const [copied, setCopied] = useState(false);
+  const text = cite(paper, style);
+
+  const copy = async () => {
+    if (await copyText(text)) {
+      setCopied(true);
+      toast(`${style === 'bibtex' ? 'BibTeX' : style.toUpperCase()} citation copied`);
+      setTimeout(() => setCopied(false), 1500);
+    }
+  };
+
+  return (
+    <div className="space-y-5">
+      <div className="flex items-center justify-between gap-3">
+        <div role="radiogroup" aria-label="Citation style" className="flex rounded-lg bg-sunken p-0.5">
+          {(['apa', 'mla', 'bibtex'] as const).map((s) => (
+            <button
+              key={s}
+              role="radio"
+              aria-checked={style === s}
+              onClick={() => setStyle(s)}
+              className={`rounded-md px-3.5 py-1.5 text-sm transition ${style === s ? 'bg-surface font-medium shadow-sm' : 'text-muted hover:text-ink'}`}
+            >
+              {s === 'bibtex' ? 'BibTeX' : s.toUpperCase()}
+            </button>
+          ))}
+        </div>
+        <button onClick={copy} className="btn btn-secondary h-9">
+          {copied ? <Check className="size-4 text-accent-text" /> : <Copy className="size-4" />}
+          {copied ? 'Copied' : 'Copy'}
+        </button>
+      </div>
+      <pre className="scroll-thin overflow-x-auto rounded-lg border border-line bg-sunken p-5 font-mono text-[13px] leading-relaxed whitespace-pre-wrap">{text}</pre>
+      <p className="text-[13px] text-muted">
+        Built from the paper's metadata. Check names and venue against the{' '}
+        <a href={paper.url} target="_blank" rel="noreferrer" className="text-accent-text underline underline-offset-2">
+          original source
+        </a>
+        .
+      </p>
+    </div>
+  );
+}

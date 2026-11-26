@@ -1,88 +1,82 @@
-import React from 'react';
-import { Crown, Check, X, Sparkles, Shield, Gift } from 'lucide-react';
+import { Check, X } from 'lucide-react';
+import { Dialog } from './ui/Dialog';
+import { LogoMark } from './Logo';
+import { useStore } from '../state/store';
+import { FOUNDING_CLAIMED_BASELINE, FOUNDING_TOTAL } from '../lib/meta';
 
 interface FoundingModalProps {
-  isOpen: boolean;
+  open: boolean;
   onClose: () => void;
 }
 
-export const FoundingModal: React.FC<FoundingModalProps> = ({ isOpen, onClose }) => {
-  if (!isOpen) return null;
+const PERKS = [
+  'Summaries in English, Hindi and Marathi',
+  'Unlimited questions with Ask This Paper',
+  'Spaced-repetition flashcards on every device',
+  'A Founding badge and a direct line to the roadmap',
+];
+
+export function FoundingModal({ open, onClose }: FoundingModalProps) {
+  const { state, claimFounding } = useStore();
+  const claimed = FOUNDING_CLAIMED_BASELINE + (state.foundingClaimed ? 1 : 0);
+  const left = FOUNDING_TOTAL - claimed;
 
   return (
-    <div className="fixed inset-0 z-50 bg-stone-900/70 backdrop-blur-sm flex items-center justify-center p-4 animate-fadeIn">
-      <div 
-        className="bg-white dark:bg-stone-900 rounded-3xl max-w-lg w-full p-6 sm:p-8 shadow-2xl border border-amber-300 dark:border-amber-600/40 relative overflow-hidden"
-        onClick={(e) => e.stopPropagation()}
-      >
-        {/* Glow backdrop */}
-        <div className="absolute -top-16 -right-16 w-44 h-44 bg-amber-400/20 rounded-full blur-2xl pointer-events-none" />
-
-        <button
-          onClick={onClose}
-          className="absolute top-5 right-5 p-2 rounded-xl text-stone-400 hover:text-stone-700 dark:hover:text-stone-200"
-        >
-          <X className="w-5 h-5" />
+    <Dialog open={open} onClose={onClose} label="Founding 50 access" className="sm:max-w-md">
+      <div className="relative overflow-y-auto p-7 sm:p-8">
+        <button onClick={onClose} className="icon-btn absolute top-4 right-4" aria-label="Close">
+          <X className="size-5" />
         </button>
 
-        <div className="flex items-center gap-2 text-amber-700 dark:text-amber-400 text-xs font-bold uppercase tracking-wider mb-2">
-          <Crown className="w-4 h-4" />
-          <span>Founding 50 Access Program</span>
-        </div>
+        <LogoMark className="size-9" />
 
-        <h3 className="font-serif text-2xl font-bold text-stone-900 dark:text-stone-50 leading-tight">
-          Join the early circle of builders & researchers.
-        </h3>
+        {state.foundingClaimed ? (
+          <>
+            <h2 className="mt-5 font-serif text-[1.75rem] leading-tight font-medium">You're Founding member {claimed}.</h2>
+            <p className="mt-3 leading-relaxed text-muted">
+              Your place is held in this browser. When accounts open, sign in here and your 12 months of Premium will be attached to it.
+            </p>
+            <button onClick={onClose} className="btn btn-primary mt-7 h-11 w-full">
+              Back to papers
+            </button>
+          </>
+        ) : (
+          <>
+            <h2 className="mt-5 font-serif text-[1.75rem] leading-tight font-medium">Founding 50: a year of Premium, free.</h2>
+            <p className="mt-3 leading-relaxed text-muted">
+              The first 50 eligible students, engineers and researchers get 12 months of Premium in return for early feedback.
+            </p>
 
-        <p className="text-sm text-stone-600 dark:text-stone-300 mt-2 leading-relaxed">
-          The first 50 eligible students, engineers, and researchers receive 12 months of unlocked Premium access to support our early validation and product feedback loop.
-        </p>
+            <ul className="mt-6 space-y-2.5">
+              {PERKS.map((p) => (
+                <li key={p} className="flex gap-3 text-[15px]">
+                  <Check className="mt-0.5 size-4 shrink-0 text-accent-text" />
+                  {p}
+                </li>
+              ))}
+            </ul>
 
-        <div className="mt-5 space-y-2.5">
-          <div className="flex items-start gap-2.5 text-xs sm:text-sm text-stone-700 dark:text-stone-300">
-            <Check className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
-            <span><strong>Full Multilingual AI Summaries</strong> in English, Hindi & Marathi</span>
-          </div>
-          <div className="flex items-start gap-2.5 text-xs sm:text-sm text-stone-700 dark:text-stone-300">
-            <Check className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
-            <span><strong>Unlimited "Ask This Paper"</strong> deep contextual Q&A</span>
-          </div>
-          <div className="flex items-start gap-2.5 text-xs sm:text-sm text-stone-700 dark:text-stone-300">
-            <Check className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
-            <span><strong>Spaced-Repetition Flashcards</strong> with sync across all devices</span>
-          </div>
-          <div className="flex items-start gap-2.5 text-xs sm:text-sm text-stone-700 dark:text-stone-300">
-            <Check className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
-            <span><strong>Founding Badge</strong> & direct roadmap advisory channel</span>
-          </div>
-        </div>
+            <div className="mt-7 border-t border-line pt-5">
+              <div className="flex items-baseline justify-between text-sm">
+                <span>
+                  <strong className="font-medium tabular-nums">{left}</strong> <span className="text-muted">of {FOUNDING_TOTAL} places left</span>
+                </span>
+                <span className="text-muted">
+                  <s>₹4,999 a year</s> then free for 12 months
+                </span>
+              </div>
+              <div className="mt-2.5 h-1 overflow-hidden rounded-full bg-sunken">
+                <div className="h-full rounded-full bg-accent" style={{ width: `${(claimed / FOUNDING_TOTAL) * 100}%` }} />
+              </div>
+            </div>
 
-        <div className="mt-6 p-4 rounded-2xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200/80 dark:border-amber-900/50 flex items-center justify-between">
-          <div>
-            <div className="text-xs text-stone-500">Early Spots Left</div>
-            <div className="text-xl font-bold text-amber-700 dark:text-amber-400">19 of 50 remaining</div>
-          </div>
-          <div className="text-right">
-            <div className="text-xs text-stone-400 line-through">₹4,999 / yr</div>
-            <div className="text-sm font-bold text-emerald-600 dark:text-emerald-400">100% Free (12 Mo)</div>
-          </div>
-        </div>
-
-        <button
-          onClick={() => {
-            alert('Congratulations! Your Founding 50 spot has been reserved for this session. Welcome to ResearchTea! ☕');
-            onClose();
-          }}
-          className="w-full mt-5 py-3 rounded-2xl bg-amber-700 hover:bg-amber-800 text-white font-bold text-sm shadow-lg shadow-amber-900/20 active:scale-98 transition flex items-center justify-center gap-2"
-        >
-          <Sparkles className="w-4 h-4" />
-          <span>Claim Founding Pass</span>
-        </button>
-
-        <p className="text-[11px] text-center text-stone-400 mt-3">
-          No credit card required. Strictly adheres to open research attribution standards.
-        </p>
+            <button onClick={claimFounding} className="btn btn-primary mt-6 h-11 w-full">
+              Claim my Founding place
+            </button>
+            <p className="mt-3 text-center text-xs text-faint">No card needed. Launch pricing may change.</p>
+          </>
+        )}
       </div>
-    </div>
+    </Dialog>
   );
-};
+}

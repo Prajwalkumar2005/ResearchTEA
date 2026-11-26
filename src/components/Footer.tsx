@@ -1,51 +1,29 @@
-import React from 'react';
-import { Coffee, Globe, Code2 } from 'lucide-react';
+import { Logo } from './Logo';
 
-export const Footer: React.FC = () => {
+export function Footer() {
   return (
-    <footer className="mt-16 bg-tea-100/60 dark:bg-stone-900/60 border-t border-tea-200/80 dark:border-stone-800 py-10 px-4 sm:px-6 lg:px-8 text-stone-600 dark:text-stone-400 text-xs sm:text-sm">
-      <div className="max-w-7xl mx-auto flex flex-col md:flex-row items-center justify-between gap-6">
-        
-        {/* Brand */}
-        <div className="flex items-center gap-2">
-          <div className="flex items-center justify-center w-8 h-8 rounded-lg bg-amber-700 text-white font-bold">
-            ☕
-          </div>
-          <div>
-            <div className="font-serif font-bold text-stone-900 dark:text-stone-100">
-              ResearchTea
-            </div>
-            <p className="text-xs text-stone-500">
-              Stay curious. Stay relevant. One platform, every discovery.
-            </p>
-          </div>
+    <footer className="mt-24 border-t border-line pb-24 md:pb-0">
+      <div className="mx-auto grid max-w-7xl gap-10 px-5 py-12 sm:px-8 md:grid-cols-12">
+        <div className="md:col-span-5">
+          <Logo />
+          <p className="mt-4 max-w-sm text-sm leading-relaxed text-muted">Stay curious. Stay relevant. One platform for every important discovery.</p>
         </div>
-
-        {/* Attributions and Policies */}
-        <div className="text-center md:text-left text-xs text-stone-500 space-y-1">
-          <p>
-            Data sourced ethically from OpenAlex, arXiv, Semantic Scholar, and official research publishers.
-          </p>
-          <p>
-            Respects copyright, licenses, and fair-use educational principles. Preprints labeled accurately.
-          </p>
+        <div className="space-y-2 text-sm leading-relaxed text-muted md:col-span-4">
+          <p>Papers come from arXiv and Hugging Face Daily Papers, citation counts from Semantic Scholar, and Tech Tea from Hacker News. Every paper links to its original.</p>
+          <p>Ranking, summaries and answers are produced by Google Gemini and labelled as AI. Preprints are marked as not yet peer reviewed.</p>
         </div>
-
-        {/* Links */}
-        <div className="flex items-center gap-4 text-xs">
-          <a
-            href="https://github.com/Prajwalkumar2005/ResearchTEA"
-            target="_blank"
-            rel="noreferrer"
-            className="flex items-center gap-1 hover:text-amber-700 dark:hover:text-amber-400 transition"
-          >
-            <Code2 className="w-4 h-4" />
-            <span>GitHub Repository</span>
+        <div className="text-sm md:col-span-3 md:text-right">
+          <a href="https://github.com/Prajwalkumar2005/ResearchTEA" target="_blank" rel="noreferrer" className="link-draw text-ink">
+            Source on GitHub
           </a>
+          <p className="mt-2 hidden text-muted md:block">
+            Press <kbd className="font-mono text-xs">/</kbd> to search
+          </p>
         </div>
-
+      </div>
+      <div className="border-t border-line">
+        <p className="mx-auto max-w-7xl px-5 py-5 text-xs text-faint sm:px-8">© {new Date().getFullYear()} ResearchTea</p>
       </div>
     </footer>
   );
-};
-
+}

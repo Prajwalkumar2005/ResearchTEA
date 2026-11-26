@@ -1,6 +1,6 @@
-import { ResearchPaper } from '../types';
+import type { ResearchPaper } from '../types';
 
-export const MOCK_PAPERS: ResearchPaper[] = [
+const RAW_PAPERS: Omit<ResearchPaper, 'source'>[] = [
   {
     id: 'paper-1',
     title: 'Attention Is All You Need: The Transformer Architecture',
@@ -479,10 +479,4 @@ export const MOCK_PAPERS: ResearchPaper[] = [
   }
 ];
 
-export const TECH_TEA_NEWS = [
-  { id: '1', title: 'OpenAlex crosses 250M indexed works with enhanced open citations', time: '12m ago', hot: true },
-  { id: '2', title: 'arXiv announces native HTML paper rendering pilot program for 2026', time: '45m ago', hot: false },
-  { id: '3', title: 'Founding 50 spots filling fast: 31 of 50 claimed for annual premium pass', time: '2h ago', hot: true },
-  { id: '4', title: 'DeepSeek reasoning breakthrough spurs new wave of distilled test-time models', time: '4h ago', hot: false },
-  { id: '5', title: 'Multilingual science initiative launches with open Hindi and Marathi glossaries', time: '6h ago', hot: true }
-];
+export const CURATED_PAPERS: ResearchPaper[] = RAW_PAPERS.map((p) => ({ ...p, source: 'curated' }));

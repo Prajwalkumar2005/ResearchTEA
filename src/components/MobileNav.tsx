@@ -1,81 +1,44 @@
-import React from 'react';
-import { Home, Bookmark, TrendingUp, Zap, Sparkles } from 'lucide-react';
+import { Bookmark, Brain, Compass, Flame } from 'lucide-react';
+import { useStore } from '../state/store';
+
+export type MobileTab = 'explore' | 'saved' | 'review' | 'progress';
 
 interface MobileNavProps {
-  activeTab: 'explore' | 'bookmarks' | 'techtea' | 'progress';
-  onTabChange: (tab: 'explore' | 'bookmarks' | 'techtea' | 'progress') => void;
-  bookmarkedCount: number;
-  streakDays: number;
+  active: MobileTab;
+  onSelect: (tab: MobileTab) => void;
 }
 
-export const MobileNav: React.FC<MobileNavProps> = ({
-  activeTab,
-  onTabChange,
-  bookmarkedCount,
-  streakDays,
-}) => {
+export function MobileNav({ active, onSelect }: MobileNavProps) {
+  const { state, dueCards } = useStore();
+  const tabs = [
+    { id: 'explore', label: 'Papers', icon: Compass, count: 0 },
+    { id: 'saved', label: 'Saved', icon: Bookmark, count: state.bookmarks.length },
+    { id: 'review', label: 'Review', icon: Brain, count: dueCards.length },
+    { id: 'progress', label: 'Progress', icon: Flame, count: 0 },
+  ] as const;
+
   return (
-    <nav className="fixed bottom-0 left-0 right-0 z-40 md:hidden bg-white/95 dark:bg-stone-950/95 backdrop-blur-md border-t border-tea-200/80 dark:border-stone-800 py-1.5 px-3">
-      <div className="flex items-center justify-around">
-        
-        {/* Explore */}
-        <button
-          onClick={() => onTabChange('explore')}
-          className={`flex flex-col items-center gap-0.5 py-1 px-3 rounded-xl transition ${
-            activeTab === 'explore'
-              ? 'text-amber-700 dark:text-amber-400 font-bold'
-              : 'text-stone-500 hover:text-stone-800 dark:hover:text-stone-200'
-          }`}
-        >
-          <Home className="w-5 h-5" />
-          <span className="text-[10px]">Explore</span>
-        </button>
-
-        {/* Bookmarks */}
-        <button
-          onClick={() => onTabChange('bookmarks')}
-          className={`relative flex flex-col items-center gap-0.5 py-1 px-3 rounded-xl transition ${
-            activeTab === 'bookmarks'
-              ? 'text-amber-700 dark:text-amber-400 font-bold'
-              : 'text-stone-500 hover:text-stone-800 dark:hover:text-stone-200'
-          }`}
-        >
-          <Bookmark className="w-5 h-5" />
-          {bookmarkedCount > 0 && (
-            <span className="absolute top-0 right-3 bg-amber-600 text-white text-[9px] font-bold rounded-full h-3.5 w-3.5 flex items-center justify-center">
-              {bookmarkedCount}
-            </span>
-          )}
-          <span className="text-[10px]">Saved</span>
-        </button>
-
-        {/* Tech Tea */}
-        <button
-          onClick={() => onTabChange('techtea')}
-          className={`flex flex-col items-center gap-0.5 py-1 px-3 rounded-xl transition ${
-            activeTab === 'techtea'
-              ? 'text-amber-700 dark:text-amber-400 font-bold'
-              : 'text-stone-500 hover:text-stone-800 dark:hover:text-stone-200'
-          }`}
-        >
-          <TrendingUp className="w-5 h-5" />
-          <span className="text-[10px]">Tech Tea</span>
-        </button>
-
-        {/* Progress / Streaks */}
-        <button
-          onClick={() => onTabChange('progress')}
-          className={`flex flex-col items-center gap-0.5 py-1 px-3 rounded-xl transition ${
-            activeTab === 'progress'
-              ? 'text-amber-700 dark:text-amber-400 font-bold'
-              : 'text-stone-500 hover:text-stone-800 dark:hover:text-stone-200'
-          }`}
-        >
-          <Zap className="w-5 h-5" />
-          <span className="text-[10px]">{streakDays}d Streak</span>
-        </button>
-
-      </div>
+    <nav aria-label="Primary" className="fixed inset-x-0 bottom-0 z-40 border-t border-line bg-paper/95 pb-[env(safe-area-inset-bottom)] backdrop-blur-md md:hidden">
+      <ul className="grid grid-cols-4">
+        {tabs.map((t) => {
+          const isActive = active === t.id;
+          return (
+            <li key={t.id}>
+              <button
+                onClick={() => onSelect(t.id)}
+                aria-current={isActive ? 'page' : undefined}
+                className={`relative flex h-14 w-full flex-col items-center justify-center gap-1 text-[11px] transition ${isActive ? 'text-ink' : 'text-faint'}`}
+              >
+                <t.icon className="size-5" strokeWidth={isActive ? 2.2 : 1.8} />
+                {t.label}
+                {t.count > 0 && (
+                  <span className="absolute top-2 left-[calc(50%+6px)] grid h-4 min-w-4 place-items-center rounded-full bg-accent px-1 text-[10px] font-medium text-accent-ink">{t.count}</span>
+                )}
+              </button>
+            </li>
+          );
+        })}
+      </ul>
     </nav>
   );
-};
+}
