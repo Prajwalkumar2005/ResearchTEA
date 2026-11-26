@@ -70,7 +70,10 @@ function PaperDetail({ paper, open, onClose, onOpenPaper }: { paper: ResearchPap
         <div className="flex items-start gap-4">
           <div className="min-w-0 flex-1">
             <PaperTags paper={paper} />
-            <h2 className="mt-3 font-serif text-2xl leading-tight font-medium text-balance sm:text-[2rem]">{paper.title}</h2>
+            {/* Focused when the dialog opens, so screen readers announce the title and no control shows a focus ring. */}
+            <h2 tabIndex={-1} data-autofocus className="mt-3 font-serif text-2xl leading-tight font-medium text-balance outline-none sm:text-[2rem]">
+              {paper.title}
+            </h2>
             <p className="mt-3 text-sm text-muted">
               {paper.authors.join(', ')}
               <span className="block text-ink/80">{paper.primaryAffiliation}</span>
@@ -116,7 +119,6 @@ function PaperDetail({ paper, open, onClose, onOpenPaper }: { paper: ResearchPap
               id={`tab-${t.id}`}
               aria-selected={tab === t.id}
               aria-controls={`panel-${t.id}`}
-              data-autofocus={t.id === 'summary' || undefined}
               onClick={() => setTab(t.id)}
               className={`border-b-2 pb-3 text-sm whitespace-nowrap transition focus-visible:outline-offset-[-2px] ${
                 tab === t.id ? 'border-ink font-medium text-ink' : 'border-transparent text-muted hover:text-ink'
