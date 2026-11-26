@@ -44,12 +44,15 @@ export function Dialog({ open, onClose, children, variant = 'center', className 
     <dialog
       ref={ref}
       aria-label={label}
-      onClose={() => {
+      onClose={(e) => {
+        // React bubbles close and cancel up from a dialog nested inside this one. Ignore those.
+        if (e.target !== e.currentTarget) return;
         // Only report closes the platform started (e.g. form method=dialog);
         // closes we triggered from the `open` prop are already known upstream.
         if (openRef.current) onClose();
       }}
       onCancel={(e) => {
+        if (e.target !== e.currentTarget) return;
         e.preventDefault();
         onClose();
       }}

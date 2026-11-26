@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Bookmark, Check, ChevronLeft, ChevronRight, Copy, ExternalLink, Share2, Sparkles, Square, Volume2, X } from 'lucide-react';
+import { Bookmark, BookOpen, Check, ChevronLeft, ChevronRight, Copy, ExternalLink, Share2, Sparkles, Square, Volume2, X } from 'lucide-react';
 import { Dialog } from './ui/Dialog';
 import { Flashcard, RatingBar } from './Flashcard';
 import { PaperStat, PaperTags } from './PaperCard';
@@ -36,16 +36,19 @@ export function PaperDetailModal({ paper, onClose, onOpenPaper }: PaperDetailMod
   );
 }
 
-type Tab = 'summary' | 'takeaways' | 'flashcards' | 'ask' | 'cite';
+type Tab = 'summary' | 'read' | 'takeaways' | 'flashcards' | 'ask' | 'cite';
 
 function PaperDetail({ paper, open, onClose, onOpenPaper }: { paper: ResearchPaper; open: boolean; onClose: () => void; onOpenPaper: (p: ResearchPaper) => void }) {
   const store = useStore();
   const toast = useToast();
   const [tab, setTab] = useState<Tab>('summary');
+  // Set to a URL when the reader asks to open the original source; they confirm before leaving.
+  const [leaving, setLeaving] = useState<string | null>(null);
   const bookmarked = store.isBookmarked(paper.id);
 
   const tabs: { id: Tab; label: string }[] = [
     { id: 'summary', label: 'Summary' },
+    ...(paper.arxivId ? [{ id: 'read' as const, label: 'Read paper' }] : []),
     { id: 'takeaways', label: 'Takeaways' },
     { id: 'flashcards', label: `Flashcards (${paper.flashcards.length})` },
     { id: 'ask', label: 'Ask AI' },
@@ -94,14 +97,14 @@ function PaperDetail({ paper, open, onClose, onOpenPaper }: { paper: ResearchPap
               <Share2 className="size-4" />
               <span className="hidden sm:inline">Share</span>
             </button>
-            <a href={paper.url} target="_blank" rel="noreferrer" className="btn btn-secondary h-9">
-              {paper.arxivId ? 'arXiv' : 'Original paper'} <ExternalLink className="size-3.5" />
-            </a>
             {paper.arxivId && (
-              <a href={`https://arxiv.org/pdf/${paper.arxivId}`} target="_blank" rel="noreferrer" className="btn btn-secondary h-9">
-                PDF <ExternalLink className="size-3.5" />
-              </a>
+              <button onClick={() => setTab('read')} className="btn btn-secondary h-9 whitespace-nowrap" aria-label="Read paper">
+                <BookOpen className="size-4" /> <span className="hidden sm:inline">Read paper</span>
+              </button>
             )}
+            <button onClick={() => setLeaving(paper.url)} className="btn btn-quiet h-9" title="Open the original source">
+              Source <ExternalLink className="size-3.5" />
+            </button>
           </div>
         </div>
 
@@ -115,7 +118,7 @@ function PaperDetail({ paper, open, onClose, onOpenPaper }: { paper: ResearchPap
               aria-controls={`panel-${t.id}`}
               data-autofocus={t.id === 'summary' || undefined}
               onClick={() => setTab(t.id)}
-              className={`border-b-2 pb-3 text-sm whitespace-nowrap transition ${
+              className={`border-b-2 pb-3 text-sm whitespace-nowrap transition focus-visible:outline-offset-[-2px] ${
                 tab === t.id ? 'border-ink font-medium text-ink' : 'border-transparent text-muted hover:text-ink'
               }`}
             >
@@ -125,14 +128,116 @@ function PaperDetail({ paper, open, onClose, onOpenPaper }: { paper: ResearchPap
         </div>
       </header>
 
-      <div role="tabpanel" id={`panel-${tab}`} aria-labelledby={`tab-${tab}`} className="scroll-thin flex-1 overflow-y-auto overscroll-contain px-6 py-8 sm:px-10">
-        <div className="mx-auto max-w-2xl">
-          {tab === 'summary' && <SummaryTab paper={paper} onOpenPaper={onOpenPaper} />}
-          {tab === 'takeaways' && <TakeawaysTab paper={paper} />}
-          {tab === 'flashcards' && <FlashcardsTab paper={paper} active={open} />}
-          {tab === 'ask' && <AskTab paper={paper} />}
-          {tab === 'cite' && <CiteTab paper={paper} />}
+      {tab === 'read' ? (
+        <div role="tabpanel" id="panel-read" aria-labelledby="tab-read" className="min-h-0 flex-1">
+          <ReadTab paper={paper} onAsk={() => setTab('ask')} onLeave={setLeaving} />
         </div>
+      ) : (
+        <div role="tabpanel" id={`panel-${tab}`} aria-labelledby={`tab-${tab}`} className="scroll-thin flex-1 overflow-y-auto overscroll-contain px-6 py-8 sm:px-10">
+          <div className="mx-auto max-w-2xl">
+            {tab === 'summary' && <SummaryTab paper={paper} onOpenPaper={onOpenPaper} onLeave={setLeaving} />}
+            {tab === 'takeaways' && <TakeawaysTab paper={paper} />}
+            {tab === 'flashcards' && <FlashcardsTab paper={paper} active={open} />}
+            {tab === 'ask' && <AskTab paper={paper} />}
+            {tab === 'cite' && <CiteTab paper={paper} onLeave={setLeaving} />}
+          </div>
+        </div>
+      )}
+
+      <LeaveDialog
+        url={leaving}
+        onStay={() => setLeaving(null)}
+        onReadHere={paper.arxivId && tab !== 'read' ? () => { setLeaving(null); setTab('read'); } : undefined}
+      />
+    </div>
+  );
+}
+
+/* ---------------- Leaving the site ---------------- */
+
+const hostOf = (url: string) => {
+  try {
+    return new URL(url).hostname.replace(/^www\./, '');
+  } catch {
+    return 'the source';
+  }
+};
+
+/** Asks before sending the reader to another site, and offers to keep reading here. */
+function LeaveDialog({ url, onStay, onReadHere }: { url: string | null; onStay: () => void; onReadHere?: () => void }) {
+  // Keep the last URL while the dialog animates closed.
+  const [shown, setShown] = useState(url);
+  if (url && url !== shown) setShown(url);
+  const host = shown ? hostOf(shown) : '';
+
+  return (
+    <Dialog open={!!url} onClose={onStay} label="Leaving ResearchTea" className="max-w-md! sm:max-w-md!">
+      <div className="p-6 sm:p-7">
+        <p className="text-[13px] text-accent-text">One second</p>
+        <h3 className="mt-1 font-serif text-2xl leading-tight font-medium">You’re about to leave ResearchTea</h3>
+        <p className="mt-3 leading-relaxed text-muted">
+          This opens the original document on <span className="font-medium text-ink">{host}</span> in a new tab, exactly as its authors published it. We don’t
+          change it or host it.
+        </p>
+        <p className="mt-2 leading-relaxed text-muted">Your summary, notes and flashcards stay right here for when you’re back.</p>
+
+        <div className="mt-6 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+          <a href={shown ?? '#'} target="_blank" rel="noreferrer" onClick={onStay} className="btn btn-secondary h-10 px-4">
+            Take me to {host} <ExternalLink className="size-3.5" />
+          </a>
+          <button onClick={onReadHere ?? onStay} data-autofocus className="btn btn-primary h-10 px-4">
+            {onReadHere ? 'Read it here instead' : 'Stay on ResearchTea'}
+          </button>
+        </div>
+      </div>
+    </Dialog>
+  );
+}
+
+/* ---------------- Read paper ---------------- */
+
+/** The original PDF, served by arXiv and shown inside ResearchTea. */
+function ReadTab({ paper, onAsk, onLeave }: { paper: ResearchPaper; onAsk: () => void; onLeave: (url: string) => void }) {
+  const pdf = `https://arxiv.org/pdf/${paper.arxivId}`;
+  // Phone browsers can't show a PDF inside a page, so they get a direct button instead.
+  const canEmbed = useMemo(() => window.innerWidth >= 768 && !window.matchMedia('(pointer: coarse)').matches, []);
+
+  if (!canEmbed) {
+    return (
+      <div className="grid h-full place-items-center px-6 py-10 text-center">
+        <div className="max-w-xs">
+          <BookOpen className="mx-auto size-8 text-faint" />
+          <h3 className="mt-4 font-serif text-xl font-medium">Read the full paper</h3>
+          <p className="mt-2 text-muted">Phones can’t show a PDF inside the page. Open it in a new tab, or ask the AI about it right here.</p>
+          <div className="mt-6 flex flex-col gap-2">
+            <button onClick={() => onLeave(pdf)} className="btn btn-primary h-11">
+              Open the PDF <ExternalLink className="size-3.5" />
+            </button>
+            <button onClick={onAsk} className="btn btn-secondary h-11">
+              <Sparkles className="size-4" /> Ask AI about this paper
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex h-full flex-col">
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 border-b border-line bg-sunken/50 px-6 py-1.5 text-[13px] text-muted sm:px-10">
+        <span>The original paper, unedited, shown here straight from arXiv.</span>
+        <span className="-mr-2 flex items-center">
+          <button onClick={onAsk} className="btn btn-quiet h-8 text-[13px]">
+            <Sparkles className="size-3.5" /> Ask AI about it
+          </button>
+          <button onClick={() => onLeave(pdf)} className="btn btn-quiet h-8 text-[13px]">
+            Open on arXiv <ExternalLink className="size-3.5" />
+          </button>
+        </span>
+      </div>
+      <div className="relative min-h-0 flex-1 bg-sunken">
+        <p className="absolute inset-0 grid place-items-center text-sm text-muted">Loading the paper from arXiv</p>
+        <iframe src={pdf} title={`${paper.title} (PDF)`} referrerPolicy="no-referrer" className="relative size-full border-0" />
       </div>
     </div>
   );
@@ -142,7 +247,7 @@ const sectionTitle = 'font-serif text-lg font-medium';
 
 /* ---------------- Summary ---------------- */
 
-function SummaryTab({ paper, onOpenPaper }: { paper: ResearchPaper; onOpenPaper: (p: ResearchPaper) => void }) {
+function SummaryTab({ paper, onOpenPaper, onLeave }: { paper: ResearchPaper; onOpenPaper: (p: ResearchPaper) => void; onLeave: (url: string) => void }) {
   const { state, papers, recordLanguage } = useStore();
   const { requestNotes, notesStatus } = usePapers();
   const [lang, setLang] = useState<SupportedLanguage>(state.preferredLanguage);
@@ -244,9 +349,9 @@ function SummaryTab({ paper, onOpenPaper }: { paper: ResearchPaper; onOpenPaper:
       {paper.ai && <RankingSection ai={paper.ai} origins={paper.origins} />}
 
       {paper.projectPage && (
-        <a href={paper.projectPage} target="_blank" rel="noreferrer" className="btn btn-secondary">
+        <button onClick={() => onLeave(paper.projectPage!)} className="btn btn-secondary">
           Project page <ExternalLink className="size-3.5" />
-        </a>
+        </button>
       )}
 
       <details className="group border-y border-line py-4" open={paper.source === 'live'}>
@@ -447,7 +552,7 @@ function AskTab({ paper }: { paper: ResearchPaper }) {
 
 /* ---------------- Cite ---------------- */
 
-function CiteTab({ paper }: { paper: ResearchPaper }) {
+function CiteTab({ paper, onLeave }: { paper: ResearchPaper; onLeave: (url: string) => void }) {
   const toast = useToast();
   const [style, setStyle] = useState<CitationStyle>('apa');
   const [copied, setCopied] = useState(false);
@@ -485,9 +590,9 @@ function CiteTab({ paper }: { paper: ResearchPaper }) {
       <pre className="scroll-thin overflow-x-auto rounded-lg border border-line bg-sunken p-5 font-mono text-[13px] leading-relaxed whitespace-pre-wrap">{text}</pre>
       <p className="text-[13px] text-muted">
         Built from the paper's metadata. Check names and venue against the{' '}
-        <a href={paper.url} target="_blank" rel="noreferrer" className="text-accent-text underline underline-offset-2">
+        <button onClick={() => onLeave(paper.url)} className="text-accent-text underline underline-offset-2">
           original source
-        </a>
+        </button>
         .
       </p>
     </div>
