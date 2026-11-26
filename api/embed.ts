@@ -15,7 +15,9 @@ async function GET(request: Request): Promise<Response> {
     const [vector] = await embed([asQuery(q)], AbortSignal.timeout(8_000));
     return json({ vec: quantize(vector) }, { cache: 'public, s-maxage=86400' });
   } catch (e) {
-    return fail(e instanceof AIError ? e.status : 502, 'Semantic search is unavailable');
+    // `reason` is Gemini's own error text (never the key), so a misconfigured deploy can be diagnosed.
+    const reason = e instanceof AIError ? `${e.status}: ${e.message}` : e instanceof Error ? e.name : 'unknown';
+    return json({ error: 'Semantic search is unavailable', reason }, { status: e instanceof AIError ? e.status : 502 });
   }
 }
 
