@@ -191,6 +191,14 @@ npm run build      # production bundle in dist/
 2. In Project > Settings > Environment Variables add `GEMINI_API_KEY` for Production and Preview.
 3. Deploy. The functions in `api/` and the 60 second limit in `vercel.json` are picked up as they are.
 
+👤 Developer
+Designed and developed with ❤️ by Prajwalkumar Methe.
+- LinkedIn: https://www.linkedin.com/in/prajwalkumarmethe/
+- GitHub: https://github.com/Prajwalkumar2005
+- Instagram: https://www.instagram.com/hello_prjwlkumar/
+
+Live: https://research-tea.vercel.app
+
 🌱 Vision
 Discover what's happening in technology. Understand why it matters.
 Learn consistently.

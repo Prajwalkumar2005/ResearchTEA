@@ -1,4 +1,14 @@
+import { Heart } from 'lucide-react';
 import { Logo } from './Logo';
+
+const DEVELOPER = {
+  name: 'Prajwalkumar Methe',
+  links: [
+    { label: 'LinkedIn', href: 'https://www.linkedin.com/in/prajwalkumarmethe/' },
+    { label: 'GitHub', href: 'https://github.com/Prajwalkumar2005' },
+    { label: 'Instagram', href: 'https://www.instagram.com/hello_prjwlkumar/' },
+  ],
+};
 
 export function Footer() {
   return (
@@ -13,16 +23,34 @@ export function Footer() {
           <p>Ranking, summaries and answers are produced by Google Gemini and labelled as AI. Preprints are marked as not yet peer reviewed.</p>
         </div>
         <div className="text-sm md:col-span-3 md:text-right">
-          <a href="https://github.com/Prajwalkumar2005/ResearchTEA" target="_blank" rel="noreferrer" className="link-draw text-ink">
+          <p className="text-muted">Designed and developed by</p>
+          <a href={DEVELOPER.links[0].href} target="_blank" rel="noreferrer" className="link-draw mt-1 inline-block font-serif text-lg font-medium text-ink">
+            {DEVELOPER.name}
+          </a>
+          <ul className="mt-3 flex flex-wrap gap-x-4 gap-y-1 md:justify-end">
+            {DEVELOPER.links.map((l) => (
+              <li key={l.label}>
+                <a href={l.href} target="_blank" rel="noreferrer" className="link-draw text-muted hover:text-ink">
+                  {l.label}
+                </a>
+              </li>
+            ))}
+          </ul>
+          <a href="https://github.com/Prajwalkumar2005/ResearchTEA" target="_blank" rel="noreferrer" className="link-draw mt-4 inline-block text-muted hover:text-ink">
             Source on GitHub
           </a>
-          <p className="mt-2 hidden text-muted md:block">
-            Press <kbd className="font-mono text-xs">/</kbd> to search
-          </p>
         </div>
       </div>
       <div className="border-t border-line">
-        <p className="mx-auto max-w-7xl px-5 py-5 text-xs text-faint sm:px-8">© {new Date().getFullYear()} ResearchTea</p>
+        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-x-6 gap-y-2 px-5 py-5 text-xs text-faint sm:px-8">
+          <p>© {new Date().getFullYear()} ResearchTea</p>
+          <p className="flex items-center gap-1.5">
+            Made with <Heart className="size-3.5 fill-flame text-flame" aria-label="love" /> by{' '}
+            <a href={DEVELOPER.links[0].href} target="_blank" rel="noreferrer" className="text-muted underline-offset-4 hover:text-ink hover:underline">
+              {DEVELOPER.name}
+            </a>
+          </p>
+        </div>
       </div>
     </footer>
   );
