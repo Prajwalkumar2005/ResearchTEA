@@ -140,6 +140,10 @@ Stage: Phase 2, AI pipeline live. Serverless API on Vercel Functions with Google
 - ✅ Shareable deep links: `?paper=<id>` opens a paper directly
 
 **Reading and learning**
+- ✅ Paper reader: any arXiv paper opens as a clean article with typeset equations, figures, tables, contents and reading progress
+- ✅ Select any passage to explain it, read it in हिन्दी or मराठी, see why it matters, highlight it, or turn it into a flashcard
+- ✅ One-click explanations for key terms, equations, figures and whole sections, at Beginner, Student or Expert level
+- ✅ Highlights and notes saved per paper, your own flashcards join the review deck, and the reader resumes where you left off
 - ✅ Summaries in English, हिन्दी and मराठी, with read-aloud (Web Speech API)
 - ✅ Key takeaways, original abstract, "Up next" related papers
 - ✅ Flashcards with spaced repetition (Again / Good / Easy) and a daily review session
