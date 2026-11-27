@@ -3,6 +3,7 @@ import { usePapers } from './papers';
 import type {
   CardReview,
   Flashcard,
+  Highlight,
   HistoryEntry,
   ResearchPaper,
   ReviewRating,
@@ -32,6 +33,13 @@ export interface PersistedState {
   theme: ThemePreference;
   viewMode: ViewMode;
   foundingClaimed: boolean;
+  /** Paper reader: highlights and notes per paper. */
+  highlights: Record<string, Highlight[]>;
+  /** Flashcards the reader made from passages, per paper. They join the review deck. */
+  customCards: Record<string, Flashcard[]>;
+  /** Paper reader: the block to resume from, per paper. */
+  readerPos: Record<string, string>;
+  readerScale: number;
 }
 
 const DEFAULT_STATE: PersistedState = {
@@ -49,6 +57,10 @@ const DEFAULT_STATE: PersistedState = {
   theme: 'system',
   viewMode: 'grid',
   foundingClaimed: false,
+  highlights: {},
+  customCards: {},
+  readerPos: {},
+  readerScale: 1,
 };
 
 function load(): PersistedState {
@@ -92,6 +104,13 @@ interface Store {
   setDailyGoal: (n: number) => void;
   claimFounding: () => void;
   resetProgress: () => void;
+  /** The paper's own flashcards plus the ones the reader made. */
+  cardsFor: (paper: ResearchPaper) => Flashcard[];
+  addHighlight: (paperId: string, h: Omit<Highlight, 'id' | 'at'>) => void;
+  removeHighlight: (paperId: string, id: string) => void;
+  addCustomCard: (paperId: string, card: Omit<Flashcard, 'id'>) => void;
+  setReaderPos: (paperId: string, blockId: string) => void;
+  setReaderScale: (n: number) => void;
 }
 
 const StoreContext = createContext<Store | null>(null);
@@ -236,14 +255,53 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     toast('Progress reset');
   }, [toast]);
 
+  const addHighlight = useCallback(
+    (paperId: string, h: Omit<Highlight, 'id' | 'at'>) => {
+      const exists = (stateRef.current.highlights[paperId] ?? []).some((x) => x.blockId === h.blockId && x.text === h.text);
+      setState((s) => {
+        const list = s.highlights[paperId] ?? [];
+        const same = list.find((x) => x.blockId === h.blockId && x.text === h.text);
+        const next: Highlight[] = same
+          ? list.map((x) => (x === same ? { ...x, note: h.note ?? x.note } : x))
+          : [...list, { ...h, id: `h${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`, at: new Date().toISOString() }];
+        return { ...s, xp: s.xp + (same ? 0 : XP.highlight), highlights: { ...s.highlights, [paperId]: next } };
+      });
+      toast(exists ? (h.note ? 'Note saved' : 'Already highlighted') : h.note ? `Saved to your notes (+${XP.highlight} XP)` : `Highlighted (+${XP.highlight} XP)`);
+    },
+    [toast],
+  );
+
+  const removeHighlight = useCallback((paperId: string, id: string) => {
+    setState((s) => ({ ...s, highlights: { ...s.highlights, [paperId]: (s.highlights[paperId] ?? []).filter((x) => x.id !== id) } }));
+  }, []);
+
+  const addCustomCard = useCallback(
+    (paperId: string, card: Omit<Flashcard, 'id'>) => {
+      setState((s) => {
+        const list = s.customCards[paperId] ?? [];
+        const id = `${paperId}-mine-${Date.now().toString(36)}`;
+        return { ...s, xp: s.xp + XP.ownCard, customCards: { ...s.customCards, [paperId]: [...list, { ...card, id }] } };
+      });
+      toast(`Flashcard added to your review deck (+${XP.ownCard} XP)`);
+    },
+    [toast],
+  );
+
+  const setReaderPos = useCallback((paperId: string, blockId: string) => {
+    setState((s) => (s.readerPos[paperId] === blockId ? s : { ...s, readerPos: { ...s.readerPos, [paperId]: blockId } }));
+  }, []);
+  const setReaderScale = useCallback((n: number) => setState((s) => ({ ...s, readerScale: Math.min(1.3, Math.max(0.85, Math.round(n * 100) / 100)) })), []);
+
+  const cardsFor = useCallback((paper: ResearchPaper) => [...paper.flashcards, ...(state.customCards[paper.id] ?? [])], [state.customCards]);
+
   const dueCards = useMemo(() => {
     const now = Date.now();
-    const deckPapers = new Set([...state.bookmarks, ...state.history.map((h) => h.paperId)]);
+    const deckPapers = new Set([...state.bookmarks, ...state.history.map((h) => h.paperId), ...Object.keys(state.customCards)]);
     return papers
       .filter((p) => deckPapers.has(p.id))
-      .flatMap((paper) => paper.flashcards.map((card) => ({ card, paper })))
+      .flatMap((paper) => cardsFor(paper).map((card) => ({ card, paper })))
       .filter(({ card }) => isDue(state.srs[card.id], now));
-  }, [state.bookmarks, state.history, state.srs, papers]);
+  }, [state.bookmarks, state.history, state.customCards, state.srs, papers, cardsFor]);
 
   const value: Store = {
     state,
@@ -265,6 +323,12 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     setDailyGoal,
     claimFounding,
     resetProgress,
+    cardsFor,
+    addHighlight,
+    removeHighlight,
+    addCustomCard,
+    setReaderPos,
+    setReaderScale,
   };
 
   return <StoreContext value={value}>{children}</StoreContext>;

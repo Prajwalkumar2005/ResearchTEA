@@ -135,6 +135,16 @@ export interface CardReview {
 
 export type ReviewRating = 'again' | 'good' | 'easy';
 
+/** A passage the reader highlighted in the paper reader, optionally with a note. */
+export interface Highlight {
+  id: string;
+  blockId: string;
+  section: string;
+  text: string;
+  note?: string;
+  at: string;
+}
+
 export interface HistoryEntry {
   paperId: string;
   at: string; // ISO timestamp

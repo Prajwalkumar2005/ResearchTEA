@@ -1,4 +1,4 @@
-import { BookOpen, Brain, Compass, Coffee, Crown, Flame, Languages, Layers, MessageCircle, Minus, Plus, X, type LucideIcon } from 'lucide-react';
+import { BookOpen, Brain, Compass, Coffee, Crown, Flame, Highlighter, Languages, Layers, MessageCircle, Minus, Plus, X, type LucideIcon } from 'lucide-react';
 import { Dialog } from './ui/Dialog';
 import { useStore } from '../state/store';
 import { timeAgo } from '../lib/date';
@@ -21,6 +21,7 @@ const BADGE_ICONS: Record<BadgeIcon, LucideIcon> = {
   message: MessageCircle,
   flame: Flame,
   crown: Crown,
+  highlighter: Highlighter,
 };
 
 export function ProgressDrawer({ open, onClose, onOpenPaper, onStartReview }: ProgressDrawerProps) {

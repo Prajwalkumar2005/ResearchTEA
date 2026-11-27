@@ -9,6 +9,8 @@ export const XP = {
   question: 2,
   newLanguage: 10,
   dailyGoal: 30,
+  highlight: 2,
+  ownCard: 5,
 } as const;
 
 const LEVEL_NAMES = [
@@ -58,7 +60,7 @@ export function nextStreak(s: PersistedState['streak'], today = dayKey()): Persi
   return { count: gap === 1 ? s.count + 1 : 1, lastDay: today };
 }
 
-export type BadgeIcon = 'cup' | 'books' | 'compass' | 'languages' | 'cards' | 'message' | 'flame' | 'crown';
+export type BadgeIcon = 'cup' | 'books' | 'compass' | 'languages' | 'cards' | 'message' | 'flame' | 'crown' | 'highlighter';
 
 export interface Badge {
   id: string;
@@ -79,6 +81,13 @@ export function computeBadges(state: PersistedState, papers: ResearchPaper[]): B
     { id: 'card-shark', icon: 'cards', name: 'Card Shark', description: 'Review 10 flashcards', earned: state.stats.cardsReviewed >= 10 },
     { id: 'curious', icon: 'message', name: 'Curious Mind', description: 'Ask 5 questions', earned: state.stats.questionsAsked >= 5 },
     { id: 'on-fire', icon: 'flame', name: 'On Fire', description: 'Keep a 3-day streak', earned: state.streak.count >= 3 },
+    {
+      id: 'close-reader',
+      icon: 'highlighter',
+      name: 'Close Reader',
+      description: 'Highlight 5 passages in the reader',
+      earned: Object.values(state.highlights ?? {}).reduce((n, list) => n + list.length, 0) >= 5,
+    },
     { id: 'founder', icon: 'crown', name: 'Founding Member', description: 'Claim a Founding 50 pass', earned: state.foundingClaimed },
   ];
 }
