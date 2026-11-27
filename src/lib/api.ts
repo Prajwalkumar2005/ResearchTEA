@@ -101,3 +101,68 @@ export async function streamChat(body: ChatRequest, handlers: ChatHandlers, sign
     }
   }
 }
+
+/* ---------- Paper reader ---------- */
+
+export interface PaperHtml {
+  id: string;
+  base: string;
+  html: string;
+}
+
+export const fetchPaperHtml = (arxivId: string, signal?: AbortSignal) =>
+  fetch(`/api/paper?id=${encodeURIComponent(arxivId)}`, { signal }).then((r) => parse<PaperHtml>(r));
+
+export type ClarifyKind = 'passage' | 'why' | 'term' | 'equation' | 'figure' | 'section';
+export type ReadingLevel = 'beginner' | 'student' | 'expert';
+
+export interface ClarifyRequest {
+  kind: ClarifyKind;
+  lang: 'en' | 'hi' | 'mr';
+  level: ReadingLevel;
+  title: string;
+  section: string;
+  passage: string;
+  context: string;
+}
+
+/** Streams an explanation. Resolves when complete; rejects with ApiError when the AI is unavailable. */
+export async function streamClarify(body: ClarifyRequest, onDelta: (text: string) => void, signal?: AbortSignal): Promise<void> {
+  const res = await fetch('/api/clarify', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+    signal,
+  });
+  if (!res.ok || !res.body || !res.headers.get('content-type')?.includes('event-stream')) {
+    const message = ((await res.json().catch(() => null)) as { error?: string } | null)?.error;
+    throw new ApiError(res.ok ? 502 : res.status, message ?? 'Explanations are unavailable right now');
+  }
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    const frames = buffer.split('\n\n');
+    buffer = frames.pop() ?? '';
+    for (const frame of frames) {
+      const event = /^event: (.+)$/m.exec(frame)?.[1];
+      const raw = /^data: (.+)$/m.exec(frame)?.[1];
+      if (!event || !raw) continue;
+      const data = JSON.parse(raw);
+      if (event === 'delta') onDelta((data as { text: string }).text);
+      else if (event === 'error') throw new ApiError(502, (data as { message: string }).message);
+    }
+  }
+}
+
+export const makeCard = (body: Omit<ClarifyRequest, 'kind'>) =>
+  fetch('/api/clarify', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ ...body, kind: 'card' }),
+  })
+    .then((r) => parse<{ card: { front: string; back: string; tag: string } }>(r))
+    .then((r) => r.card);
