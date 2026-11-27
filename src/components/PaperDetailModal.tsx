@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import { Bookmark, BookOpen, Check, ChevronLeft, ChevronRight, Copy, ExternalLink, Share2, Sparkles, Square, Volume2, X } from 'lucide-react';
 import { Dialog } from './ui/Dialog';
 import { Flashcard, RatingBar } from './Flashcard';
@@ -18,6 +18,9 @@ import { isDue } from '../lib/srs';
 import { cosine, decodeVec } from '../lib/vector';
 import type { AISignals, PaperAI, ResearchPaper, ReviewRating, SupportedLanguage } from '../types';
 
+// The reader (with KaTeX) is only downloaded when someone opens a paper to read.
+const PaperReader = lazy(() => import('./reader/PaperReader'));
+
 interface PaperDetailModalProps {
   paper: ResearchPaper | null;
   onClose: () => void;
@@ -36,7 +39,7 @@ export function PaperDetailModal({ paper, onClose, onOpenPaper }: PaperDetailMod
   );
 }
 
-type Tab = 'summary' | 'read' | 'takeaways' | 'flashcards' | 'ask' | 'cite';
+type Tab = 'summary' | 'takeaways' | 'flashcards' | 'ask' | 'cite';
 
 function PaperDetail({ paper, open, onClose, onOpenPaper }: { paper: ResearchPaper; open: boolean; onClose: () => void; onOpenPaper: (p: ResearchPaper) => void }) {
   const store = useStore();
@@ -45,11 +48,11 @@ function PaperDetail({ paper, open, onClose, onOpenPaper }: { paper: ResearchPap
   // Set to a URL when the reader asks to open the original source; they confirm before leaving.
   const [leaving, setLeaving] = useState<string | null>(null);
   const [allAuthors, setAllAuthors] = useState(false);
+  const [reading, setReading] = useState(false);
   const bookmarked = store.isBookmarked(paper.id);
 
   const tabs: { id: Tab; label: string }[] = [
     { id: 'summary', label: 'Summary' },
-    ...(paper.arxivId ? [{ id: 'read' as const, label: 'Read paper' }] : []),
     { id: 'takeaways', label: 'Takeaways' },
     { id: 'flashcards', label: `Flashcards (${paper.flashcards.length})` },
     { id: 'ask', label: 'Ask AI' },
@@ -110,8 +113,8 @@ function PaperDetail({ paper, open, onClose, onOpenPaper }: { paper: ResearchPap
               <span className="hidden sm:inline">Share</span>
             </button>
             {paper.arxivId && (
-              <button onClick={() => setTab('read')} className="btn btn-secondary h-9 whitespace-nowrap" aria-label="Read paper">
-                <BookOpen className="size-4" /> <span className="hidden sm:inline">Read paper</span>
+              <button onClick={() => setReading(true)} className="btn btn-primary h-9 whitespace-nowrap">
+                <BookOpen className="size-4" /> Read paper
               </button>
             )}
             <button onClick={() => setLeaving(paper.url)} className="btn btn-quiet h-9" title="Open the original source">
@@ -139,27 +142,42 @@ function PaperDetail({ paper, open, onClose, onOpenPaper }: { paper: ResearchPap
         </div>
       </header>
 
-      {tab === 'read' ? (
-        <div role="tabpanel" id="panel-read" aria-labelledby="tab-read" className="min-h-0 flex-1">
-          <ReadTab paper={paper} onAsk={() => setTab('ask')} onLeave={setLeaving} />
+      <div role="tabpanel" id={`panel-${tab}`} aria-labelledby={`tab-${tab}`} className="scroll-thin flex-1 overflow-y-auto overscroll-contain px-6 py-8 sm:px-10">
+        <div className="mx-auto max-w-2xl">
+          {tab === 'summary' && <SummaryTab paper={paper} onOpenPaper={onOpenPaper} onLeave={setLeaving} />}
+          {tab === 'takeaways' && <TakeawaysTab paper={paper} />}
+          {tab === 'flashcards' && <FlashcardsTab paper={paper} active={open} />}
+          {tab === 'ask' && <AskTab paper={paper} />}
+          {tab === 'cite' && <CiteTab paper={paper} onLeave={setLeaving} />}
         </div>
-      ) : (
-        <div role="tabpanel" id={`panel-${tab}`} aria-labelledby={`tab-${tab}`} className="scroll-thin flex-1 overflow-y-auto overscroll-contain px-6 py-8 sm:px-10">
-          <div className="mx-auto max-w-2xl">
-            {tab === 'summary' && <SummaryTab paper={paper} onOpenPaper={onOpenPaper} onLeave={setLeaving} />}
-            {tab === 'takeaways' && <TakeawaysTab paper={paper} />}
-            {tab === 'flashcards' && <FlashcardsTab paper={paper} active={open} />}
-            {tab === 'ask' && <AskTab paper={paper} />}
-            {tab === 'cite' && <CiteTab paper={paper} onLeave={setLeaving} />}
-          </div>
-        </div>
-      )}
+      </div>
 
       <LeaveDialog
         url={leaving}
         onStay={() => setLeaving(null)}
-        onReadHere={paper.arxivId && tab !== 'read' ? () => { setLeaving(null); setTab('read'); } : undefined}
+        onReadHere={
+          paper.arxivId
+            ? () => {
+                setLeaving(null);
+                setReading(true);
+              }
+            : undefined
+        }
       />
+
+      {paper.arxivId && (
+        <Dialog open={reading} onClose={() => setReading(false)} variant="full" label={`Reading: ${paper.title}`}>
+          {reading && (
+            <Suspense
+              fallback={
+                <p className="grid h-full place-items-center text-sm text-muted">Opening the reader</p>
+              }
+            >
+              <PaperReader paper={paper} onClose={() => setReading(false)} />
+            </Suspense>
+          )}
+        </Dialog>
+      )}
     </div>
   );
 }
@@ -202,55 +220,6 @@ function LeaveDialog({ url, onStay, onReadHere }: { url: string | null; onStay: 
         </div>
       </div>
     </Dialog>
-  );
-}
-
-/* ---------------- Read paper ---------------- */
-
-/** The original PDF, served by arXiv and shown inside ResearchTea. */
-function ReadTab({ paper, onAsk, onLeave }: { paper: ResearchPaper; onAsk: () => void; onLeave: (url: string) => void }) {
-  const pdf = `https://arxiv.org/pdf/${paper.arxivId}`;
-  // Phone browsers can't show a PDF inside a page, so they get a direct button instead.
-  const canEmbed = useMemo(() => window.innerWidth >= 768 && !window.matchMedia('(pointer: coarse)').matches, []);
-
-  if (!canEmbed) {
-    return (
-      <div className="grid h-full place-items-center px-6 py-10 text-center">
-        <div className="max-w-xs">
-          <BookOpen className="mx-auto size-8 text-faint" />
-          <h3 className="mt-4 font-serif text-xl font-medium">Read the full paper</h3>
-          <p className="mt-2 text-muted">Phones can’t show a PDF inside the page. Open it in a new tab, or ask the AI about it right here.</p>
-          <div className="mt-6 flex flex-col gap-2">
-            <button onClick={() => onLeave(pdf)} className="btn btn-primary h-11">
-              Open the PDF <ExternalLink className="size-3.5" />
-            </button>
-            <button onClick={onAsk} className="btn btn-secondary h-11">
-              <Sparkles className="size-4" /> Ask AI about this paper
-            </button>
-          </div>
-        </div>
-      </div>
-    );
-  }
-
-  return (
-    <div className="flex h-full flex-col">
-      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 border-b border-line bg-sunken/50 px-6 py-1.5 text-[13px] text-muted sm:px-10">
-        <span>The original paper, unedited, shown here straight from arXiv.</span>
-        <span className="-mr-2 flex items-center">
-          <button onClick={onAsk} className="btn btn-quiet h-8 text-[13px]">
-            <Sparkles className="size-3.5" /> Ask AI about it
-          </button>
-          <button onClick={() => onLeave(pdf)} className="btn btn-quiet h-8 text-[13px]">
-            Open on arXiv <ExternalLink className="size-3.5" />
-          </button>
-        </span>
-      </div>
-      <div className="relative min-h-0 flex-1 bg-sunken">
-        <p className="absolute inset-0 grid place-items-center text-sm text-muted">Loading the paper from arXiv</p>
-        <iframe src={pdf} title={`${paper.title} (PDF)`} referrerPolicy="no-referrer" className="relative size-full border-0" />
-      </div>
-    </div>
   );
 }
 
@@ -473,10 +442,10 @@ function TakeawaysTab({ paper }: { paper: ResearchPaper }) {
 /* ---------------- Flashcards ---------------- */
 
 function FlashcardsTab({ paper, active }: { paper: ResearchPaper; active: boolean }) {
-  const { state, reviewCard } = useStore();
+  const { state, reviewCard, cardsFor } = useStore();
   const [index, setIndex] = useState(0);
   const [flipped, setFlipped] = useState(false);
-  const cards = paper.flashcards;
+  const cards = cardsFor(paper);
   const card = cards[index];
   const review = card ? state.srs[card.id] : undefined;
 

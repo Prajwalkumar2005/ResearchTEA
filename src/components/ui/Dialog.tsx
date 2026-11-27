@@ -4,8 +4,8 @@ interface DialogProps {
   open: boolean;
   onClose: () => void;
   children: ReactNode;
-  /** center: modal card · sheet: right-side panel · top: command palette */
-  variant?: 'center' | 'sheet' | 'top';
+  /** center: modal card, sheet: right-side panel, top: command palette, full: the whole screen */
+  variant?: 'center' | 'sheet' | 'top' | 'full';
   className?: string;
   label: string;
 }
@@ -15,6 +15,7 @@ const VARIANTS = {
     'mx-auto mt-auto mb-0 w-full max-w-4xl max-h-[94dvh] rounded-t-xl sm:my-auto sm:w-[calc(100%-2rem)] sm:max-h-[90dvh] sm:rounded-xl',
   sheet: 'rt-sheet ml-auto mr-0 my-0 h-dvh max-h-dvh w-full max-w-md',
   top: 'mx-auto mt-[12vh] mb-auto w-[calc(100%-2rem)] max-w-xl max-h-[70dvh] rounded-xl',
+  full: 'm-0 h-dvh max-h-dvh w-screen max-w-none rounded-none border-0',
 };
 
 /**
