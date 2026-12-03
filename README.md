@@ -1,12 +1,12 @@
 ResearchTea ☕
-Stay curious. Stay relevant.
+Stay curious. Stay relevant , stay updated.
 ResearchTea is a personalized research-discovery and
 technology-learning platform. Discover important research, understand it
 in your preferred language, and remember what you learn.
 One platform. Every important discovery.
 
 ✨ Features
-- Research discovery: Latest, trending and personalized research
+- Research discovery: Latest, trending and personalized research 
   papers.
 - AI summaries: Quick, beginner-friendly and technical
   explanations.
