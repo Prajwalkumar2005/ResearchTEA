@@ -200,6 +200,7 @@ Designed and developed with ❤️ by Prajwalkumar Methe.
 - Instagram: https://www.instagram.com/hello_prjwlkumar/
 
 Live: https://research-tea.vercel.app
+cc - prajwalkumar methe
 
 🌱 Vision
 Discover what's happening in technology. Understand why it matters.
